@@ -1,0 +1,7 @@
+import type { ReactNode } from "react";
+import { AppWindow, BatteryMedium, Bell, Clock3, LocateFixed, MapPin, ShieldCheck, ScanLine, Smartphone } from "lucide-react";
+export const featureIcons = { location: MapPin, history: Clock3, fence: ScanLine, battery: BatteryMedium, screen: Smartphone, apps: AppWindow, bell: Bell, shield: ShieldCheck };
+export function Status({ children, kind = "neutral" }: { children: ReactNode; kind?: "neutral" | "demo" | "safe" }) { return <span className={`status status-${kind}`}>{children}</span>; }
+export function PageHeading({ eyebrow = "SEU ESPAÇO EM FAMÍLIA", title, description, action }: { eyebrow?: string; title: string; description: string; action?: ReactNode }) { return <header className="page-heading"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1><p className="page-description">{description}</p></div>{action}</header>; }
+export function EmptyState({ title, description, action }: { title: string; description: string; action?: ReactNode }) { return <div className="empty-state"><span className="empty-icon"><LocateFixed size={24}/></span><h3>{title}</h3><p>{description}</p>{action}</div>; }
+export function SectionHeading({ title, subtitle, action }: { title: string; subtitle?: string; action?: ReactNode }) { return <div className="section-heading"><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div>{action}</div>; }

@@ -1,0 +1,17 @@
+import { Link } from "@tanstack/react-router";
+import { ArrowRight, Bell, CircleCheck, MapPin, Plus, ShieldCheck, Smartphone, Users } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { devices, demoAlerts } from "@/lib/family-demo";
+import { PageHeading, SectionHeading, Status, featureIcons } from "./primitives";
+import { DeviceCard } from "./device-card";
+import { DemoMap } from "./demo-map";
+export function Overview() {
+  return <><PageHeading title="Cuidar começa por estar perto." description="Um lugar para acompanhar sua família, com respeito e tranquilidade." action={<Button asChild><Link to="/vinculo" search={{ device: "galaxy-j6" }}><Plus/>Vincular dispositivo</Link></Button>}/>
+    <section className="welcome-band"><div className="welcome-emblem"><ShieldCheck size={30}/></div><div><div className="welcome-title"><h2>Mais segurança. Sempre com consentimento.</h2><Status kind="safe">Privacidade primeiro</Status></div><p>Seu espaço está pronto. O próximo passo é vincular os dois aparelhos, juntos.</p><Link to="/privacidade">Conheça as permissões <ArrowRight size={14}/></Link></div><div className="welcome-art" aria-hidden="true"><div className="art-phone"><Smartphone size={50}/><HeartIcon/></div><div className="art-shield"><ShieldCheck size={37}/></div></div></section>
+    <div className="summary-grid"><div className="summary-item"><span className="summary-icon"><Smartphone/></span><div><p>Dispositivos vinculados</p><strong>0 <span>/ 2</span></strong><small>Dois espaços reservados</small></div></div><div className="summary-item"><span className="summary-icon summary-coral"><ShieldCheck/></span><div><p>Consentimentos ativos</p><strong>0</strong><small>Aguardando autorização</small></div></div><div className="summary-item"><span className="summary-icon summary-blue"><Bell/></span><div><p>Alertas reais</p><strong>—</strong><small>Nenhum dado recebido</small></div></div></div>
+    <section className="devices-section"><SectionHeading title="Dispositivos da família" subtitle="Cada vínculo é uma escolha. Cada permissão também." action={<Status>2 aparelhos previstos</Status>}/><div className="device-grid">{devices.map((device, index) => <DeviceCard key={device.id} device={device} index={index}/>)}</div></section>
+    <div className="overview-bottom"><section className="location-section"><SectionHeading title="Por perto, no mapa" action={<Button variant="link" size="sm" asChild><Link to="/mapa">Ver mapa <ArrowRight size={14}/></Link></Button>}/><DemoMap/></section><section className="alerts-section"><SectionHeading title="Últimos alertas" action={<Status kind="demo">Exemplos</Status>}/><div className="alert-list">{demoAlerts.slice(0, 2).map(a => { const Icon = featureIcons[a.icon]; return <div className="alert-row" key={a.id}><span className={`alert-icon ${a.id === "battery" ? "alert-icon-coral" : ""}`}><Icon size={19}/></span><div><strong>{a.title}</strong><p>{a.description}</p><span className="sample-label">Fictício · não ocorreu</span></div></div>; })}<div className="alert-empty-note"><CircleCheck size={16}/><span>Nenhum alerta real por enquanto.</span></div><Button variant="ghost" asChild className="all-alerts"><Link to="/alertas">Ver todos os exemplos <ArrowRight size={15}/></Link></Button></div></section></div>
+    <div className="consent-footnote"><ShieldCheck size={16}/><p>Este é um protótipo. Não há rastreamento, coleta de dados ou conexão real com dispositivos.</p></div>
+  </>;
+}
+function HeartIcon() { return <Users className="art-heart" size={22}/>; }

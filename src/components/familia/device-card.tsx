@@ -1,0 +1,8 @@
+import { Link } from "@tanstack/react-router";
+import { ArrowUpRight, BatteryMedium, MapPin, Smartphone, Wifi, Plus, ShieldCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { devices } from "@/lib/family-demo";
+import { Status } from "./primitives";
+export function DeviceCard({ device, index }: { device: (typeof devices)[number]; index: number }) {
+  return <article className="device-card"><div className="device-top"><span className={`device-icon ${index === 1 ? "device-icon-secondary" : ""}`}><Smartphone size={25}/>{index === 0 && <ShieldCheck className="phone-shield" size={12}/>}</span><Status>Aguardando vínculo</Status><Button variant="ghost" size="icon" asChild><Link to="/dispositivos/$id" params={{ id: device.id }} aria-label={`Detalhes de ${device.name}`}><ArrowUpRight/></Link></Button></div><div className="device-name"><h3>{device.name}</h3><p>{device.subtitle} <span>·</span> {index === 0 ? device.system : "Android"}</p></div><div className="device-readings"><span><BatteryMedium size={16}/><span>—<small>Bateria</small></span></span><span><Wifi size={16}/><span>—<small>Conexão</small></span></span><span><MapPin size={16}/><span>—<small>Localização</small></span></span></div><Button variant="outline" className="w-full" asChild><Link to="/vinculo" search={{ device: device.id }}><Plus size={16}/>Vincular dispositivo</Link></Button></article>;
+}
