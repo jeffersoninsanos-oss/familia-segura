@@ -7,6 +7,11 @@
 - O acesso deve usar HTTPS, sessão curta em cookie HttpOnly, Secure e SameSite, verificação no servidor e encerramento de sessão.
 - O Android precisa mostrar o pedido e exigir aprovação explícita para câmera e microfone. Os indicadores do sistema e uma notificação visível durante o uso devem ser preservados.
 
+## Identificador do responsável
+- Nome de usuário escolhido para o painel: `adm_jeh`.
+- A senha será definida posteriormente como segredo no ambiente seguro de hospedagem; não registrar senha ou hash neste repositório.
+- A senha informada no chat não será utilizada. Definir uma nova senha diretamente no gerenciador seguro de segredos antes de habilitar o login.
+
 ## Infraestrutura
 - O banco Supabase do projeto Lovable **Família Segura** foi habilitado.
 - O segredo de sessão SESSION_SECRET foi gerado no ambiente do projeto Lovable.
