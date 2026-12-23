@@ -36,3 +36,10 @@
 - Não implementar captura oculta, ativação encoberta, ocultação de indicadores, bypass de permissões ou uso da senha de desbloqueio do celular para autenticar no painel.
 - Não armazenar gravações ou mídia no Supabase. O banco deve guardar apenas estado, consentimentos e mensagens efêmeras de sinalização.
 - Não publicar SESSION_SECRET, OWNER_PASSWORD_HASH, service-role key, tokens ou credenciais em arquivos versionados.
+
+## Primeiro acesso e troca obrigatória de senha
+- Usuário fixo do responsável: `adm_jeh`.
+- O primeiro acesso deve aceitar uma senha provisória configurada fora do repositório e exigir troca imediata antes de liberar o painel.
+- A troca deve exigir confirmação da nova senha, validar comprimento e força mínimos, armazenar somente hash forte com salt e invalidar a senha provisória imediatamente.
+- A senha provisória compartilhada em conversa não deve ser reutilizada; configurar uma nova senha provisória em segredo seguro do ambiente.
+- Após a troca, autenticações futuras devem aceitar somente a senha nova. Nunca registrar senha, hash, cookie ou token no GitHub/logs.
