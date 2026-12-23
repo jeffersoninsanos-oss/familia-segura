@@ -1,86 +1,263 @@
 package br.com.familiasegura
 
 import android.Manifest
-import android.app.Activity
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
-import android.view.Gravity
-import android.graphics.Color
+import androidx.activity.ComponentActivity
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import kotlin.math.log10
+import kotlin.math.sqrt
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
-    private val cameraRequest = 100
-    private val audioRequest = 101
-    private val locationRequest = 102
+    private lateinit var audioLevel: TextView
+    private lateinit var previewView: PreviewView
+    private lateinit var cameraButton: Button
+    private lateinit var micButton: Button
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var cameraActive = false
+    @Volatile private var micActive = false
+    private var recorder: AudioRecord? = null
+    private var audioThread: Thread? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val requestCamera = 201
+    private val requestMic = 202
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(36, 56, 36, 36)
+            setPadding(24, 28, 24, 24)
             setBackgroundColor(Color.rgb(246, 248, 251))
         }
         val title = TextView(this).apply {
             text = "Família Segura"
-            textSize = 28f
+            textSize = 27f
             setTextColor(Color.rgb(22, 82, 60))
             gravity = Gravity.CENTER
         }
         val intro = TextView(this).apply {
-            text = "Dispositivo vinculado com transparência. Cada recurso sensível só funciona após autorização explícita e enquanto estiver em uso visível."
-            textSize = 16f
-            setPadding(0, 24, 0, 24)
+            text = "Pré-visualização local ao vivo. Câmera e microfone só funcionam enquanto esta tela estiver aberta e após autorização."
+            textSize = 15f
+            setPadding(0, 14, 0, 16)
+        }
+        previewView = PreviewView(this).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(230)
+            )
         }
         status = TextView(this).apply {
-            textSize = 15f
+            textSize = 14f
             setTextColor(Color.DKGRAY)
-            text = "Câmera: não autorizada\nMicrofone: não autorizado\nLocalização: não autorizada"
-            setPadding(0, 12, 0, 24)
+            setPadding(0, 14, 0, 8)
         }
+        cameraButton = Button(this).apply {
+            text = "Iniciar câmera"
+            setOnClickListener { toggleCamera() }
+        }
+        micButton = Button(this).apply {
+            text = "Iniciar microfone"
+            setOnClickListener { toggleMicrophone() }
+        }
+        audioLevel = TextView(this).apply {
+            text = "Nível do microfone: desligado"
+            textSize = 15f
+            setPadding(0, 10, 0, 12)
+        }
+        val note = TextView(this).apply {
+            text = "Privacidade: não há gravação nem envio remoto nesta versão. A câmera mostra a prévia neste aparelho; o microfone exibe apenas o nível de áudio. Feche esta tela ou toque em Parar para encerrar."
+            textSize = 13f
+            setTextColor(Color.rgb(75, 75, 75))
+            setPadding(0, 16, 0, 12)
+        }
+
         root.addView(title)
         root.addView(intro)
+        root.addView(previewView)
+        root.addView(cameraButton)
+        root.addView(micButton)
+        root.addView(audioLevel)
         root.addView(status)
-        root.addView(actionButton("Autorizar câmera") { request(Manifest.permission.CAMERA, cameraRequest) })
-        root.addView(actionButton("Autorizar microfone") { request(Manifest.permission.RECORD_AUDIO, audioRequest) })
-        root.addView(actionButton("Autorizar localização") { request(Manifest.permission.ACCESS_FINE_LOCATION, locationRequest) })
-        root.addView(TextView(this).apply {
-            text = "Este protótipo não transmite áudio/vídeo remotamente nem grava em segundo plano. A pessoa usando o aparelho mantém controle das permissões nas configurações do Android."
-            textSize = 13f
-            setPadding(0, 28, 0, 0)
-        })
-        setContentView(root)
+        root.addView(note)
+
+        val scroll = ScrollView(this).apply { addView(root) }
+        setContentView(scroll)
         refreshStatus()
     }
 
-    private fun actionButton(label: String, action: () -> Unit) = Button(this).apply {
-        text = label
-        setOnClickListener { action() }
-    }
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun request(permission: String, code: Int) {
-        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) {
-            refreshStatus()
+    private fun toggleCamera() {
+        if (cameraActive) {
+            stopCamera()
+            return
+        }
+        if (!hasPermission(Manifest.permission.CAMERA)) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), requestCamera)
         } else {
-            ActivityCompat.requestPermissions(this, arrayOf(permission), code)
+            startCamera()
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    private fun startCamera() {
+        val providerFuture = ProcessCameraProvider.getInstance(this)
+        providerFuture.addListener({
+            try {
+                cameraProvider = providerFuture.get()
+                val preview = Preview.Builder().build().also {
+                    it.setSurfaceProvider(previewView.surfaceProvider)
+                }
+                cameraProvider?.unbindAll()
+                cameraProvider?.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+                cameraActive = true
+                cameraButton.text = "Parar câmera"
+                refreshStatus()
+            } catch (error: Exception) {
+                status.text = "Não foi possível iniciar a câmera: ${error.localizedMessage ?: "erro desconhecido"}"
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun stopCamera() {
+        cameraProvider?.unbindAll()
+        cameraActive = false
+        cameraButton.text = "Iniciar câmera"
         refreshStatus()
     }
 
-    private fun granted(permission: String) =
+    private fun toggleMicrophone() {
+        if (micActive) {
+            stopMicrophone()
+            return
+        }
+        if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), requestMic)
+        } else {
+            startMicrophone()
+        }
+    }
+
+    private fun startMicrophone() {
+        val sampleRate = 16_000
+        val minSize = AudioRecord.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minSize <= 0) {
+            status.text = "Este aparelho não disponibilizou uma entrada de áudio compatível."
+            return
+        }
+        try {
+            val bufferSize = maxOf(minSize, sampleRate / 2)
+            val audio = AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                bufferSize
+            )
+            if (audio.state != AudioRecord.STATE_INITIALIZED) {
+                audio.release()
+                status.text = "Não foi possível inicializar o microfone."
+                return
+            }
+            recorder = audio
+            micActive = true
+            micButton.text = "Parar microfone"
+            audio.startRecording()
+            audioThread = Thread {
+                val samples = ShortArray(bufferSize / 2)
+                try {
+                    while (micActive) {
+                        val count = audio.read(samples, 0, samples.size)
+                        if (count > 0) {
+                            var sum = 0.0
+                            for (i in 0 until count) {
+                                val sample = samples[i].toDouble()
+                                sum += sample * sample
+                            }
+                            val rms = sqrt(sum / count)
+                            val db = if (rms > 0) (20 * log10(rms / 32767.0)).toInt() else -90
+                            mainHandler.post {
+                                if (micActive) audioLevel.text = "Nível do microfone: ${db.coerceAtLeast(-90)} dBFS"
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    mainHandler.post { audioLevel.text = "Nível do microfone: indisponível" }
+                } finally {
+                    audio.release()
+                    if (recorder === audio) recorder = null
+                }
+            }.apply { name = "FamiliaSeguraAudioMeter"; start() }
+            refreshStatus()
+        } catch (error: SecurityException) {
+            status.text = "Permissão de microfone não concedida."
+        } catch (error: Exception) {
+            status.text = "Falha ao iniciar microfone: ${error.localizedMessage ?: "erro desconhecido"}"
+        }
+    }
+
+    private fun stopMicrophone() {
+        micActive = false
+        try { recorder?.stop() } catch (_: Exception) { }
+        micButton.text = "Iniciar microfone"
+        audioLevel.text = "Nível do microfone: desligado"
+        refreshStatus()
+    }
+
+    private fun hasPermission(permission: String) =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (granted && requestCode == requestCamera) startCamera()
+        if (granted && requestCode == requestMic) startMicrophone()
+        refreshStatus()
+    }
+
     private fun refreshStatus() {
-        status.text = "Câmera: ${if (granted(Manifest.permission.CAMERA)) "autorizada" else "não autorizada"}\n" +
-            "Microfone: ${if (granted(Manifest.permission.RECORD_AUDIO)) "autorizado" else "não autorizado"}\n" +
-            "Localização: ${if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) "autorizada" else "não autorizada"}"
+        if (!::status.isInitialized) return
+        status.text = "Câmera: ${if (cameraActive) "ATIVA" else "parada"}  |  Microfone: ${if (micActive) "ATIVO" else "parado"}"
+    }
+
+    override fun onStop() {
+        stopCamera()
+        stopMicrophone()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        cameraExecutor.shutdown()
+        super.onDestroy()
     }
 }
