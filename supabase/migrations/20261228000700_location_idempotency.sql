@@ -3,7 +3,7 @@ alter table public.family_device_locations_v2
   add column if not exists client_point_id uuid;
 
 create unique index if not exists family_device_locations_v2_client_point_uidx
-  on public.family_device_locations_v2 (device_uuid, client_point_id)
+  on public.family_device_locations_v2 (device_link_id, client_point_id)
   where client_point_id is not null;
 
 drop function if exists public.record_device_location_v2(
@@ -25,7 +25,7 @@ security definer
 set search_path = public, extensions
 as $$
 declare
-  v_secret_hash text;
+  v_link_id uuid;
 begin
   if p_client_point_id is null or p_device_uuid is null
      or p_device_secret is null or length(p_device_secret) < 20
@@ -36,29 +36,27 @@ begin
     return false;
   end if;
 
-  select device_secret_hash into v_secret_hash
-  from public.family_devices
+  select id into v_link_id
+  from public.family_device_links_v2
   where device_uuid = p_device_uuid
+    and device_secret_hash = encode(extensions.digest(p_device_secret, 'sha256'), 'hex')
     and revoked_at is null
   limit 1;
 
-  if v_secret_hash is null
-     or v_secret_hash <> encode(digest(p_device_secret, 'sha256'), 'hex') then
-    return false;
-  end if;
+  if v_link_id is null then return false; end if;
 
   insert into public.family_device_locations_v2
-    (device_uuid, latitude, longitude, accuracy_m, provider, recorded_at, client_point_id)
+    (device_link_id, latitude, longitude, accuracy_m, provider, recorded_at, client_point_id)
   values
-    (p_device_uuid, p_latitude, p_longitude, p_accuracy_m,
+    (v_link_id, p_latitude, p_longitude, p_accuracy_m,
      coalesce(nullif(p_provider, ''), 'unknown'), p_recorded_at, p_client_point_id)
-  on conflict (device_uuid, client_point_id)
+  on conflict (device_link_id, client_point_id)
     where client_point_id is not null
     do nothing;
 
-  update public.family_devices
+  update public.family_device_links_v2
   set last_seen_at = now()
-  where device_uuid = p_device_uuid;
+  where id = v_link_id;
 
   return true;
 end;
