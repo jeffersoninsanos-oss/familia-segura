@@ -96,8 +96,25 @@ export function MapScreen() {
           <div className="mt-4" style={{width:"100%",height:430,borderRadius:16,overflow:"hidden",border:"1px solid var(--border)"}}>
             <iframe title="Mapa do último ponto do dia" src={mapUrl} style={{width:"100%",height:"100%",border:0}} loading="lazy"/>
           </div>
+          {dayPoints.length > 1 && (() => {
+            const lats = dayPoints.map(p => p.latitude), lons = dayPoints.map(p => p.longitude);
+            const minLat = Math.min(...lats), maxLat = Math.max(...lats), minLon = Math.min(...lons), maxLon = Math.max(...lons);
+            const x = (v:number) => 24 + ((v-minLon)/(maxLon-minLon || 1))*552;
+            const y = (v:number) => 24 + (1-(v-minLat)/(maxLat-minLat || 1))*192;
+            const path = dayPoints.map(p => `${x(p.longitude)},${y(p.latitude)}`).join(" ");
+            return <div className="mt-4 rounded-xl border p-3">
+              <strong className="text-sm">Traçado GPS do dia</strong>
+              <p className="text-xs text-muted-foreground">Linha conectando os pontos registrados em ordem cronológica; não representa ruas ou caminhos exatos.</p>
+              <svg viewBox="0 0 600 240" role="img" aria-label="Traçado aproximado dos pontos GPS do dia" style={{width:"100%",height:"auto",maxHeight:260}}>
+                <polyline points={path} fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round"/>
+                <circle cx={x(dayPoints[0].longitude)} cy={y(dayPoints[0].latitude)} r="8" fill="#16a34a"/>
+                <circle cx={x(latest.longitude)} cy={y(latest.latitude)} r="8" fill="#dc2626"/>
+              </svg>
+              <div className="flex justify-between text-xs text-muted-foreground"><span>Início {new Date(dayPoints[0].recorded_at).toLocaleTimeString("pt-BR")}</span><span>Fim {new Date(latest.recorded_at).toLocaleTimeString("pt-BR")}</span></div>
+            </div>;
+          })()}
           <div className="mt-3 flex flex-wrap gap-3">
-            {routeUrl && <a className="text-sm underline" href={routeUrl} target="_blank" rel="noreferrer">Abrir percurso aproximado no OpenStreetMap</a>}
+            {routeUrl && <a className="text-sm underline" href={routeUrl} target="_blank" rel="noreferrer">Abrir rota aproximada no OpenStreetMap</a>}
             {latest && <a className="text-sm underline" href={`https://www.openstreetmap.org/?mlat=${latest.latitude}&mlon=${latest.longitude}#map=17/${latest.latitude}/${latest.longitude}`} target="_blank" rel="noreferrer">Ver último ponto</a>}
           </div>
           <div className="mt-5 space-y-2">{dayPoints.map((point,index) => <article key={point.id} className="device-card">
