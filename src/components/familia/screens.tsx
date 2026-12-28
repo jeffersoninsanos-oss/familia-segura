@@ -62,7 +62,7 @@ export function LoginScreen() {
     setBusy(true);
     try {
       const endpoint = signup ? "/auth/v1/signup" : "/auth/v1/token?grant_type=password";
-      const response = await fetch(`${url.replace(/\\/$/, "")}${endpoint}`, {
+      const response = await fetch(`${url.endsWith("/") ? url.slice(0, -1) : url}${endpoint}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", apikey: key },
         body: JSON.stringify(signup ? { email, password, data: { full_name: name } } : { email, password }),
