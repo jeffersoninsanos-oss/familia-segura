@@ -1,54 +1,36 @@
 package br.com.familiasegura
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.MediaRecorder
+import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.Gravity
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import kotlin.math.log10
-import kotlin.math.sqrt
 
 class MainActivity : ComponentActivity() {
     private lateinit var status: TextView
-    private lateinit var audioLevel: TextView
-    private lateinit var previewView: PreviewView
     private lateinit var cameraButton: Button
     private lateinit var micButton: Button
-    private var cameraProvider: ProcessCameraProvider? = null
-    private var cameraActive = false
-    @Volatile private var micActive = false
-    private var recorder: AudioRecord? = null
-    private var audioThread: Thread? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private var pendingCamera = false
+    private var pendingMic = false
     private val requestCamera = 201
     private val requestMic = 202
+    private val requestNotifications = 203
+    private val prefs by lazy { getSharedPreferences("device_session_state", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 28, 24, 24)
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(28, 36, 28, 28)
             setBackgroundColor(Color.rgb(246, 248, 251))
         }
         val title = TextView(this).apply {
@@ -58,206 +40,98 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER
         }
         val intro = TextView(this).apply {
-            text = "Pré-visualização local ao vivo. Câmera e microfone só funcionam enquanto esta tela estiver aberta e após autorização."
+            text = "As sessões autorizadas continuam ativas ao sair desta tela. Uma notificação permanente informa quando câmera ou microfone estão em uso."
             textSize = 15f
-            setPadding(0, 14, 0, 16)
+            setPadding(0, 18, 0, 18)
         }
-        previewView = PreviewView(this).apply {
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(230)
-            )
-        }
+        cameraButton = Button(this).apply { setOnClickListener { toggleCamera() } }
+        micButton = Button(this).apply { setOnClickListener { toggleMic() } }
         status = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.DKGRAY)
-            setPadding(0, 14, 0, 8)
-        }
-        cameraButton = Button(this).apply {
-            text = "Iniciar câmera"
-            setOnClickListener { toggleCamera() }
-        }
-        micButton = Button(this).apply {
-            text = "Iniciar microfone"
-            setOnClickListener { toggleMicrophone() }
-        }
-        audioLevel = TextView(this).apply {
-            text = "Nível do microfone: desligado"
             textSize = 15f
-            setPadding(0, 10, 0, 12)
+            setTextColor(Color.DKGRAY)
+            setPadding(0, 20, 0, 16)
+        }
+        val stop = Button(this).apply {
+            text = "Parar todas as sessões"
+            setOnClickListener { sendServiceAction(DeviceSessionService.ACTION_STOP_ALL) }
         }
         val note = TextView(this).apply {
-            text = "Privacidade: não há gravação nem envio remoto nesta versão. A câmera mostra a prévia neste aparelho; o microfone exibe apenas o nível de áudio. Feche esta tela ou toque em Parar para encerrar."
+            text = "Privacidade: esta versão mantém a câmera e o microfone ativos localmente, sem transmitir ou gravar mídia. O Android mostra uma notificação enquanto a sessão está ativa. Inicie cada recurso com o aplicativo aberto; o painel remoto ainda será integrado em uma etapa posterior."
             textSize = 13f
             setTextColor(Color.rgb(75, 75, 75))
-            setPadding(0, 16, 0, 12)
+            setPadding(0, 18, 0, 12)
         }
-
-        root.addView(title)
-        root.addView(intro)
-        root.addView(previewView)
-        root.addView(cameraButton)
-        root.addView(micButton)
-        root.addView(audioLevel)
-        root.addView(status)
-        root.addView(note)
-
-        val scroll = ScrollView(this).apply { addView(root) }
-        setContentView(scroll)
-        refreshStatus()
+        root.addView(title); root.addView(intro); root.addView(cameraButton)
+        root.addView(micButton); root.addView(stop); root.addView(status); root.addView(note)
+        setContentView(root)
+        requestNotificationPermissionIfNeeded()
+        refresh()
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), requestNotifications)
+        }
+    }
 
     private fun toggleCamera() {
-        if (cameraActive) {
-            stopCamera()
+        if (prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA, false)) {
+            sendServiceAction(DeviceSessionService.ACTION_STOP_CAMERA)
             return
         }
-        if (!hasPermission(Manifest.permission.CAMERA)) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            pendingCamera = true
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), requestCamera)
         } else {
-            startCamera()
+            beginSession(true, prefs.getBoolean(DeviceSessionService.EXTRA_MIC, false))
         }
     }
 
-    private fun startCamera() {
-        val providerFuture = ProcessCameraProvider.getInstance(this)
-        providerFuture.addListener({
-            try {
-                cameraProvider = providerFuture.get()
-                val preview = Preview.Builder().build().also {
-                    it.setSurfaceProvider(previewView.surfaceProvider)
-                }
-                cameraProvider?.unbindAll()
-                cameraProvider?.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview)
-                cameraActive = true
-                cameraButton.text = "Parar câmera"
-                refreshStatus()
-            } catch (error: Exception) {
-                status.text = "Não foi possível iniciar a câmera: ${error.localizedMessage ?: "erro desconhecido"}"
-            }
-        }, ContextCompat.getMainExecutor(this))
-    }
-
-    private fun stopCamera() {
-        cameraProvider?.unbindAll()
-        cameraActive = false
-        cameraButton.text = "Iniciar câmera"
-        refreshStatus()
-    }
-
-    private fun toggleMicrophone() {
-        if (micActive) {
-            stopMicrophone()
+    private fun toggleMic() {
+        if (prefs.getBoolean(DeviceSessionService.EXTRA_MIC, false)) {
+            sendServiceAction(DeviceSessionService.ACTION_STOP_MIC)
             return
         }
-        if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingMic = true
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), requestMic)
         } else {
-            startMicrophone()
+            beginSession(prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA, false), true)
         }
     }
 
-    private fun startMicrophone() {
-        val sampleRate = 16_000
-        val minSize = AudioRecord.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        if (minSize <= 0) {
-            status.text = "Este aparelho não disponibilizou uma entrada de áudio compatível."
-            return
+    private fun beginSession(camera: Boolean, mic: Boolean) {
+        if (!camera && !mic) return
+        val intent = Intent(this, DeviceSessionService::class.java).apply {
+            action = DeviceSessionService.ACTION_START
+            putExtra(DeviceSessionService.EXTRA_CAMERA, camera)
+            putExtra(DeviceSessionService.EXTRA_MIC, mic)
         }
-        try {
-            val bufferSize = maxOf(minSize, sampleRate / 2)
-            val audio = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                sampleRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                bufferSize
-            )
-            if (audio.state != AudioRecord.STATE_INITIALIZED) {
-                audio.release()
-                status.text = "Não foi possível inicializar o microfone."
-                return
-            }
-            recorder = audio
-            micActive = true
-            micButton.text = "Parar microfone"
-            audio.startRecording()
-            audioThread = Thread {
-                val samples = ShortArray(bufferSize / 2)
-                try {
-                    while (micActive) {
-                        val count = audio.read(samples, 0, samples.size)
-                        if (count > 0) {
-                            var sum = 0.0
-                            for (i in 0 until count) {
-                                val sample = samples[i].toDouble()
-                                sum += sample * sample
-                            }
-                            val rms = sqrt(sum / count)
-                            val db = if (rms > 0) (20 * log10(rms / 32767.0)).toInt() else -90
-                            mainHandler.post {
-                                if (micActive) audioLevel.text = "Nível do microfone: ${db.coerceAtLeast(-90)} dBFS"
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
-                    mainHandler.post { audioLevel.text = "Nível do microfone: indisponível" }
-                } finally {
-                    audio.release()
-                    if (recorder === audio) recorder = null
-                }
-            }.apply { name = "FamiliaSeguraAudioMeter"; start() }
-            refreshStatus()
-        } catch (error: SecurityException) {
-            status.text = "Permissão de microfone não concedida."
-        } catch (error: Exception) {
-            status.text = "Falha ao iniciar microfone: ${error.localizedMessage ?: "erro desconhecido"}"
-        }
+        ContextCompat.startForegroundService(this, intent)
+        window.decorView.postDelayed({ refresh() }, 500)
     }
 
-    private fun stopMicrophone() {
-        micActive = false
-        try { recorder?.stop() } catch (_: Exception) { }
-        micButton.text = "Iniciar microfone"
-        audioLevel.text = "Nível do microfone: desligado"
-        refreshStatus()
+    private fun sendServiceAction(action: String) {
+        startService(Intent(this, DeviceSessionService::class.java).setAction(action))
+        window.decorView.postDelayed({ refresh() }, 500)
     }
 
-    private fun hasPermission(permission: String) =
-        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<String>,
-        grantResults: IntArray
-    ) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
-        if (granted && requestCode == requestCamera) startCamera()
-        if (granted && requestCode == requestMic) startMicrophone()
-        refreshStatus()
+        if (granted && requestCode == requestCamera && pendingCamera) beginSession(true, prefs.getBoolean(DeviceSessionService.EXTRA_MIC, false))
+        if (granted && requestCode == requestMic && pendingMic) beginSession(prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA, false), true)
+        pendingCamera = false; pendingMic = false
+        refresh()
     }
 
-    private fun refreshStatus() {
-        if (!::status.isInitialized) return
-        status.text = "Câmera: ${if (cameraActive) "ATIVA" else "parada"}  |  Microfone: ${if (micActive) "ATIVO" else "parado"}"
+    private fun refresh() {
+        val camera = prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA, false)
+        val mic = prefs.getBoolean(DeviceSessionService.EXTRA_MIC, false)
+        cameraButton.text = if (camera) "Desativar câmera" else "Ativar câmera"
+        micButton.text = if (mic) "Desativar microfone" else "Ativar microfone"
+        status.text = "Câmera: ${if (camera) "ATIVA" else "parada"}  |  Microfone: ${if (mic) "ATIVO" else "parado"}"
     }
 
-    override fun onStop() {
-        stopCamera()
-        stopMicrophone()
-        super.onStop()
-    }
-
-    override fun onDestroy() {
-        cameraExecutor.shutdown()
-        super.onDestroy()
-    }
+    override fun onResume() { super.onResume(); refresh() }
 }
