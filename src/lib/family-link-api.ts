@@ -105,10 +105,14 @@ export async function listFamilyDevices(): Promise<FamilyDevice[]> {
   const rows = await request(`/rest/v1/family_device_links_v2?select=id,device_label,platform,linked_at,last_seen_at,revoked_at&family_space_id=eq.${family.id}&order=linked_at.asc`);
   if (!Array.isArray(rows) || rows.length === 0) return [];
   const ids = rows.map((d: FamilyDevice) => d.id);
-  const statusRows = await request(`/rest/v1/family_device_status_v2?select=device_link_id,battery_percent,is_charging,connection_type,updated_at&device_link_id=in.(${ids.join(",")})`);
-  const statusById = new Map<string, DeviceStatus>(
-    (Array.isArray(statusRows) ? statusRows : []).map((s: DeviceStatus) => [s.device_link_id, s])
-  );
+  let statusRows: DeviceStatus[] = [];
+  try {
+    const result = await request(`/rest/v1/family_device_status_v2?select=device_link_id,battery_percent,is_charging,connection_type,updated_at&device_link_id=in.(${ids.join(",")})`);
+    statusRows = Array.isArray(result) ? result as DeviceStatus[] : [];
+  } catch {
+    // The device list remains usable before the status migration is applied.
+  }
+  const statusById = new Map<string, DeviceStatus>(statusRows.map(s => [s.device_link_id, s]));
   return (rows as FamilyDevice[]).map(d => ({ ...d, status: statusById.get(d.id) ?? null }));
 }
 export async function revokeFamilyDevice(deviceLinkId: string): Promise<void> {
