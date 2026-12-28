@@ -51,12 +51,14 @@ export function MapScreen() {
   const [devicesNow, setDevicesNow] = useState<FamilyDevice[]>([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+  const [selectedDay, setSelectedDay] = useState("");
   async function load() {
     try {
       const [points, linked] = await Promise.all([listFamilyLocations(), listFamilyDevices()]);
       setLocations(points);
       setDevicesNow(linked);
       setError("");
+      if (!selectedDay && points.length) setSelectedDay(new Date(points[0].recorded_at).toLocaleDateString("en-CA"));
     } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível consultar as localizações."); }
     finally { setBusy(false); }
   }
@@ -65,34 +67,55 @@ export function MapScreen() {
     const timer = window.setInterval(() => void load(), 30000);
     return () => window.clearInterval(timer);
   }, []);
+  const dayKey = (value: string) => new Date(value).toLocaleDateString("en-CA");
+  const days = Array.from(new Set(locations.map(p => dayKey(p.recorded_at)))).sort().reverse();
+  const dayPoints = locations.filter(p => dayKey(p.recorded_at) === selectedDay).sort((a,b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
   const latestByDevice = devicesNow.filter(d => !d.revoked_at).map(d => ({
     device: d,
     point: locations.find(p => p.device_link_id === d.id) ?? null,
   }));
-  const latest = locations[0] ?? null;
+  const latest = dayPoints[dayPoints.length - 1] ?? null;
   const mapUrl = latest
     ? `https://www.openstreetmap.org/export/embed.html?bbox=${latest.longitude - 0.025}%2C${latest.latitude - 0.018}%2C${latest.longitude + 0.025}%2C${latest.latitude + 0.018}&layer=mapnik&marker=${latest.latitude}%2C${latest.longitude}`
     : "https://www.openstreetmap.org/export/embed.html?bbox=-46.98%2C-23.72%2C-46.85%2C-23.58&layer=mapnik";
+  const routeUrl = dayPoints.length > 1
+    ? `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${dayPoints.filter((_,i) => i === 0 || i === dayPoints.length-1 || i % Math.max(1,Math.floor(dayPoints.length/15)) === 0).slice(0,20).map(p => `${p.latitude}%2C${p.longitude}`).join("%3B")}`
+    : "";
   return <>
-    <PageHeading title="Mapa da família" description="Localizações compartilhadas pelos aparelhos autorizados." action={<Button variant="outline" onClick={() => void load()} disabled={busy}>Atualizar</Button>}/>
+    <PageHeading title="Mapa e histórico de localização" description="Consulte os registros sincronizados por aparelho e por dia." action={<Button variant="outline" onClick={() => void load()} disabled={busy}>Atualizar</Button>}/>
     {error && <div className="notice"><Info size={19}/><p>{error}</p></div>}
     <section className="plain-section">
-      <SectionHeading title="Mapa de localização" subtitle="Mapa OpenStreetMap. A visualização do mapa exige internet no computador."/>
-      <div style={{width:"100%",height:460,borderRadius:16,overflow:"hidden",border:"1px solid var(--border)"}}>
-        <iframe title="Mapa de localização compartilhada" src={mapUrl} style={{width:"100%",height:"100%",border:0}} loading="lazy"/>
+      <SectionHeading title="Histórico diário" subtitle="Os pontos registrados offline aparecem aqui depois que o celular sincronizar."/>
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="text-sm font-medium" htmlFor="location-day">Dia do percurso</label>
+        <input id="location-day" type="date" value={selectedDay} max={days[0] || undefined} onChange={e => setSelectedDay(e.target.value)} className="rounded-md border bg-background px-3 py-2"/>
+        <span className="text-sm text-muted-foreground">{dayPoints.length} pontos registrados</span>
       </div>
-      {latest && <p className="helper">Último ponto: {latest.latitude.toFixed(6)}, {latest.longitude.toFixed(6)} · <a href={`https://www.openstreetmap.org/?mlat=${latest.latitude}&mlon=${latest.longitude}#map=17/${latest.latitude}/${latest.longitude}`} target="_blank" rel="noreferrer">Abrir mapa completo</a></p>}
+      {busy ? <div className="notice"><Info size={18}/><p>Consultando histórico…</p></div> : days.length === 0 ? <EmptyState title="Ainda não há histórico" description="Ative o compartilhamento de localização no Samsung. Os registros feitos sem internet serão enviados quando houver conexão."/> :
+        dayPoints.length === 0 ? <EmptyState title="Nenhum registro neste dia" description="Escolha uma data que tenha pontos sincronizados."/> : <>
+          <div className="mt-4" style={{width:"100%",height:430,borderRadius:16,overflow:"hidden",border:"1px solid var(--border)"}}>
+            <iframe title="Mapa do último ponto do dia" src={mapUrl} style={{width:"100%",height:"100%",border:0}} loading="lazy"/>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-3">
+            {routeUrl && <a className="text-sm underline" href={routeUrl} target="_blank" rel="noreferrer">Abrir percurso aproximado no OpenStreetMap</a>}
+            {latest && <a className="text-sm underline" href={`https://www.openstreetmap.org/?mlat=${latest.latitude}&mlon=${latest.longitude}#map=17/${latest.latitude}/${latest.longitude}`} target="_blank" rel="noreferrer">Ver último ponto</a>}
+          </div>
+          <div className="mt-5 space-y-2">{dayPoints.map((point,index) => <article key={point.id} className="device-card">
+            <div className="flex items-center justify-between gap-3"><strong>{index === 0 ? "Início do registro" : index === dayPoints.length-1 ? "Último registro do dia" : `Ponto ${index+1}`}</strong><span className="text-sm text-muted-foreground">{new Date(point.recorded_at).toLocaleTimeString("pt-BR")}</span></div>
+            <p className="text-sm">{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)} · precisão {point.accuracy_m != null ? `±${Math.round(point.accuracy_m)} m` : "não informada"}</p>
+          </article>)}</div>
+        </>}
     </section>
     <section className="plain-section">
-      <SectionHeading title="Última posição de cada aparelho" subtitle="O painel atualiza a consulta a cada 30 segundos enquanto estiver aberto."/>
-      {busy ? <div className="notice"><Info size={18}/><p>Consultando localizações…</p></div> : latestByDevice.length === 0 ? <EmptyState title="Nenhum aparelho vinculado" description="Vincule um aparelho para iniciar o compartilhamento de localização com consentimento."/> :
+      <SectionHeading title="Última posição de cada aparelho" subtitle="O painel consulta novos registros a cada 30 segundos enquanto estiver aberto."/>
+      {latestByDevice.length === 0 ? <EmptyState title="Nenhum aparelho vinculado" description="Vincule um aparelho para iniciar o compartilhamento de localização com consentimento."/> :
         <div className="device-grid">{latestByDevice.map(({device,point}) => <article className="device-card" key={device.id}>
           <div className="device-card-top"><span className="device-icon"><MapPin size={24}/></span><Status kind={point ? "safe" : "demo"}>{point ? "Posição recebida" : "Aguardando GPS"}</Status></div>
           <h3>{device.device_label || "Android"}</h3>
-          {point ? <><p>{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</p><p>Registrada: {new Date(point.recorded_at).toLocaleString("pt-BR")}</p><p>Precisão: {point.accuracy_m != null ? `±${Math.round(point.accuracy_m)} metros` : "Não informada"}</p><a href={`https://www.openstreetmap.org/?mlat=${point.latitude}&mlon=${point.longitude}#map=17/${point.latitude}/${point.longitude}`} target="_blank" rel="noreferrer">Abrir esta posição no mapa</a></> : <p>O aparelho ainda não enviou uma localização.</p>}
+          {point ? <><p>{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</p><p>Registrada: {new Date(point.recorded_at).toLocaleString("pt-BR")}</p><p>Precisão: {point.accuracy_m != null ? `±${Math.round(point.accuracy_m)} metros` : "Não informada"}</p></> : <p>O aparelho ainda não enviou uma localização.</p>}
         </article>)}</div>}
     </section>
-    <div className="notice"><Info size={19}/><p>O GPS pode registrar pontos sem internet no celular. O painel remoto só recebe esses pontos quando houver internet ou uma rede local configurada. A localização é compartilhada de forma visível e pode ser interrompida no Android.</p></div>
+    <div className="notice"><Info size={19}/><p>O percurso exibido é reconstruído a partir dos pontos GPS coletados; o link de rotas do mapa é uma aproximação entre pontos, não uma reprodução exata de cada rua percorrida. A localização é compartilhada de forma visível e pode ser interrompida no Android.</p></div>
   </>;
 }
 export function AlertsScreen() {
