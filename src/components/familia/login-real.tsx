@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { useFamilyDemo } from "./app-shell";
+import { ensureFamilySpace } from "@/lib/family-api";
 
 type AuthUser = { id: string; email?: string; user_metadata?: { full_name?: string } };
 type AuthResponse = { access_token?: string; refresh_token?: string; user?: AuthUser; msg?: string; message?: string; error_description?: string; error?: string };
@@ -60,9 +61,10 @@ export function LoginRealScreen() {
           data: { full_name: fullName.trim() },
         });
         if (result.access_token && result.user) {
-          sessionStorage.setItem(SESSION_KEY, JSON.stringify({ access_token: result.access_token, refresh_token: result.refresh_token, user: result.user }));
+          const family = await ensureFamilySpace(result.access_token, result.user.id, fullName);
+          sessionStorage.setItem(SESSION_KEY, JSON.stringify({ access_token: result.access_token, refresh_token: result.refresh_token, user: result.user, family }));
           setSignedIn(result.user);
-          toast.success("Conta criada e sessão iniciada.");
+          toast.success("Conta e espaço familiar criados.");
         } else {
           setConfirmation(true);
         }
@@ -72,9 +74,10 @@ export function LoginRealScreen() {
           password,
         });
         if (!result.access_token || !result.user) throw new Error("O Supabase não retornou uma sessão válida.");
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify({ access_token: result.access_token, refresh_token: result.refresh_token, user: result.user }));
+        const family = await ensureFamilySpace(result.access_token, result.user.id, result.user.user_metadata?.full_name);
+        sessionStorage.setItem(SESSION_KEY, JSON.stringify({ access_token: result.access_token, refresh_token: result.refresh_token, user: result.user, family }));
         setSignedIn(result.user);
-        toast.success("Acesso autenticado com sucesso.");
+        toast.success("Acesso e espaço familiar carregados.");
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Erro inesperado na autenticação.");
