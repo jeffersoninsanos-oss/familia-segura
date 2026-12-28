@@ -84,8 +84,8 @@ class MainActivity : ComponentActivity() {
         root.addView(button("Vincular ao painel") { pair() })
         root.addView(button("Verificar conexão") { heartbeat() })
         root.addView(section("Localização do aparelho"))
-        root.addView(label("A localização só é consultada depois que você tocar no botão e autorizar no Android. Nesta versão, a posição é exibida neste celular; ainda não é enviada ao painel."))
-        locationButton = button("Permitir localização e testar GPS") { requestLocation() }; root.addView(locationButton)
+        root.addView(label("Com sua autorização, o compartilhamento visível registra a posição pelo GPS, guarda pontos sem internet e sincroniza quando a conexão voltar. O serviço pode ser interrompido a qualquer momento."))
+        locationButton = button(if (prefs.getBoolean("location_tracking_enabled", false)) "Parar compartilhamento de localização" else "Iniciar compartilhamento de localização") { toggleLocationTracking() }; root.addView(locationButton)
         root.addView(section("Recursos locais autorizados"))
         root.addView(label("Câmera e microfone funcionam somente com sua autorização no Android. Nesta versão, não há transmissão de áudio ou vídeo para o painel."))
         cameraButton = button("Ativar câmera") { toggleCamera() }; root.addView(cameraButton)
@@ -197,7 +197,7 @@ class MainActivity : ComponentActivity() {
         return result.opt("_array") ?: result
     }
 
-    private fun requestLocation() {
+    private fun toggleLocationTracking() {\n        if (prefs.getBoolean("location_tracking_enabled", false)) {\n            stopService(Intent(this, LocationTrackingService::class.java))\n            prefs.edit().putBoolean("location_tracking_enabled", false).apply()\n            locationButton.text = "Iniciar compartilhamento de localização"\n            toast("Compartilhamento de localização interrompido.")\n            return\n        }\n        val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED\n        val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED\n        if (!fine && !coarse) {\n            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION)\n            return\n        }\n        startLocationTracking()\n    }\n\n    private fun startLocationTracking() {\n        try {\n            val intent = Intent(this, LocationTrackingService::class.java).setAction(LocationTrackingService.ACTION_START)\n            ContextCompat.startForegroundService(this, intent)\n            prefs.edit().putBoolean("location_tracking_enabled", true).apply()\n            locationButton.text = "Parar compartilhamento de localização"\n            status.text = "Compartilhamento ativo. O Android exibirá uma notificação permanente."\n        } catch (e: Exception) { toast("Não foi possível iniciar localização: " + (e.message ?: "verifique as permissões")) }\n    }\n\n    private fun requestLocation() {
         val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (!fine && !coarse) {
@@ -266,7 +266,7 @@ class MainActivity : ComponentActivity() {
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<String>,grantResults:IntArray) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
         val granted=grantResults.isNotEmpty() && grantResults[0]==PackageManager.PERMISSION_GRANTED
-        if(requestCode==REQ_LOCATION) { if(granted) readCurrentLocation() else toast("Permissão de localização negada.") }
+        if(requestCode==REQ_LOCATION) { if(granted) startLocationTracking() else toast("Permissão de localização negada.") }
         if(granted && requestCode==REQ_CAMERA && pendingCamera) beginSession(true,prefs.getBoolean(DeviceSessionService.EXTRA_MIC,false))
         if(granted && requestCode==REQ_MIC && pendingMic) beginSession(prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA,false),true)
         pendingCamera=false; pendingMic=false; refresh()
@@ -276,7 +276,7 @@ class MainActivity : ComponentActivity() {
         val cam=prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA,false)
         val mic=prefs.getBoolean(DeviceSessionService.EXTRA_MIC,false)
         cameraButton.text=if(cam) "Desativar câmera" else "Ativar câmera"
-        micButton.text=if(mic) "Desativar microfone" else "Ativar microfone"
+        micButton.text=if(mic) "Desativar microfone" else "Ativar microfone"\n        if (::locationButton.isInitialized) locationButton.text = if (prefs.getBoolean("location_tracking_enabled", false)) "Parar compartilhamento de localização" else "Iniciar compartilhamento de localização"
         status.text="Câmera: ${if(cam) "ATIVA" else "parada"} | Microfone: ${if(mic) "ATIVO" else "parado"} | Pareamento: ${if(secret("device_secret").isNullOrBlank()) "pendente" else "registrado"}"
     }
     private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_LONG).show()
