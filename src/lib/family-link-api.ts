@@ -7,7 +7,8 @@ function credentials() {
   if (!raw) throw new Error("Sua sessão expirou. Entre novamente.");
   const session = JSON.parse(raw) as AuthSession;
   if (!session.access_token) throw new Error("Sessão inválida. Entre novamente.");
-  return { base: SUPABASE_URL.replace(/\/$/, ""), key: SUPABASE_KEY, token: session.access_token };
+  if (!session.user?.id) throw new Error("A sessão não contém o identificador do responsável. Saia e entre novamente.");
+  return { userId: session.user.id, base: SUPABASE_URL.replace(/\/$/, ""), key: SUPABASE_KEY, token: session.access_token };
 }
 async function request(path: string, init: RequestInit = {}) {
   const { base, key, token } = credentials();
@@ -31,10 +32,11 @@ export type FamilySpace = { id: string; display_name: string };
 export async function ensureFamilySpace(): Promise<FamilySpace> {
   const rows = await request("/rest/v1/family_spaces?select=id,display_name&limit=1");
   if (Array.isArray(rows) && rows[0]) return rows[0] as FamilySpace;
+  const { userId } = credentials();
   const created = await request("/rest/v1/family_spaces", {
     method: "POST",
     headers: { Prefer: "return=representation" },
-    body: JSON.stringify({ display_name: "Minha família" }),
+    body: JSON.stringify({ display_name: "Minha família", owner_user_id: userId }),
   });
   if (!Array.isArray(created) || !created[0]?.id) throw new Error("Não foi possível criar o espaço da família.");
   return created[0] as FamilySpace;
