@@ -121,3 +121,21 @@ export async function revokeFamilyDevice(deviceLinkId: string): Promise<void> {
     body: JSON.stringify({ p_device_link_id: deviceLinkId }),
   });
 }
+
+export type DeviceLocation = {
+  id: number;
+  device_link_id: string;
+  latitude: number;
+  longitude: number;
+  accuracy_m: number | null;
+  provider: string;
+  recorded_at: string;
+  received_at: string;
+};
+export async function listFamilyLocations(): Promise<DeviceLocation[]> {
+  const devices = await listFamilyDevices();
+  const activeIds = devices.filter(d => !d.revoked_at).map(d => d.id);
+  if (activeIds.length === 0) return [];
+  const rows = await request(`/rest/v1/family_device_locations_v2?select=id,device_link_id,latitude,longitude,accuracy_m,provider,recorded_at,received_at&device_link_id=in.(${activeIds.join(",")})&order=recorded_at.desc&limit=300`);
+  return Array.isArray(rows) ? rows as DeviceLocation[] : [];
+}
