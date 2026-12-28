@@ -232,6 +232,6 @@ class MainActivity : ComponentActivity() {
         status.text="Câmera: ${if(cam) "ATIVA" else "parada"} | Microfone: ${if(mic) "ATIVO" else "parado"} | Pareamento: ${if(secret("device_secret").isNullOrBlank()) "pendente" else "registrado"}"
     }
     private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_LONG).show()
-    override fun onResume(){ super.onResume(); if(::status.isInitialized) refresh() }
+    override fun onResume(){ super.onResume(); if(::status.isInitialized) { refresh(); if(!secret("device_secret").isNullOrBlank()) heartbeat() } }
     override fun onDestroy(){ io.shutdown(); super.onDestroy() }
 }
