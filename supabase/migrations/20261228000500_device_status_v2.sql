@@ -36,8 +36,8 @@ create or replace function public.device_status_heartbeat_v2(
 ) returns boolean
 language plpgsql
 security definer
-set search_path = public
-as $$
+set search_path = public, extensions
+as $
 declare
   v_link_id uuid;
 begin
@@ -51,7 +51,7 @@ begin
   select id into v_link_id
   from public.family_device_links_v2
   where device_uuid = p_device_uuid
-    and device_secret_hash = encode(digest(p_device_secret, 'sha256'), 'hex')
+    and device_secret_hash = encode(extensions.digest(coalesce(p_device_secret, ''), 'sha256'), 'hex')
     and revoked_at is null
   limit 1;
 
