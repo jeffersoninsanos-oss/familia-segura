@@ -136,6 +136,13 @@ export async function listFamilyLocations(): Promise<DeviceLocation[]> {
   const devices = await listFamilyDevices();
   const activeIds = devices.filter(d => !d.revoked_at).map(d => d.id);
   if (activeIds.length === 0) return [];
-  const rows = await request(`/rest/v1/family_device_locations_v2?select=id,device_link_id,latitude,longitude,accuracy_m,provider,recorded_at,received_at&device_link_id=in.(${activeIds.join(",")})&order=recorded_at.desc&limit=300`);
-  return Array.isArray(rows) ? rows as DeviceLocation[] : [];
+  const all: DeviceLocation[] = [];
+  const filter = `device_link_id=in.(${activeIds.join(",")})&order=recorded_at.desc`;
+  for (let offset = 0; offset < 20000; offset += 1000) {
+    const rows = await request(`/rest/v1/family_device_locations_v2?select=id,device_link_id,latitude,longitude,accuracy_m,provider,recorded_at,received_at&${filter}&limit=1000&offset=${offset}`);
+    if (!Array.isArray(rows) || rows.length === 0) break;
+    all.push(...rows as DeviceLocation[]);
+    if (rows.length < 1000) break;
+  }
+  return all;
 }
