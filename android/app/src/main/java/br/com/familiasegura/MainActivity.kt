@@ -6,6 +6,9 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.view.Gravity
 import android.widget.*
 import androidx.activity.ComponentActivity
@@ -24,12 +27,14 @@ class MainActivity : ComponentActivity() {
         private const val REQ_CAMERA = 201
         private const val REQ_MIC = 202
         private const val REQ_NOTIF = 203
+        private const val REQ_LOCATION = 204
     }
     private val io = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("device_session_state", MODE_PRIVATE) }
     private lateinit var status: TextView
     private lateinit var cameraButton: Button
     private lateinit var micButton: Button
+    private lateinit var locationButton: Button
     private lateinit var email: EditText
     private lateinit var password: EditText
     private lateinit var key: EditText
@@ -78,6 +83,9 @@ class MainActivity : ComponentActivity() {
         code = field("Código de pareamento", false); root.addView(code)
         root.addView(button("Vincular ao painel") { pair() })
         root.addView(button("Verificar conexão") { heartbeat() })
+        root.addView(section("Localização do aparelho"))
+        root.addView(label("A localização só é consultada depois que você tocar no botão e autorizar no Android. Nesta versão, a posição é exibida neste celular; ainda não é enviada ao painel."))
+        locationButton = button("Permitir localização e testar GPS") { requestLocation() }; root.addView(locationButton)
         root.addView(section("Recursos locais autorizados"))
         root.addView(label("Câmera e microfone funcionam somente com sua autorização no Android. Nesta versão, não há transmissão de áudio ou vídeo para o painel."))
         cameraButton = button("Ativar câmera") { toggleCamera() }; root.addView(cameraButton)
@@ -187,6 +195,43 @@ class MainActivity : ComponentActivity() {
         return result.opt("_array") ?: result
     }
 
+    private fun requestLocation() {
+        val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION)
+            return
+        }
+        readCurrentLocation()
+    }
+
+    private fun readCurrentLocation() {
+        try {
+            val manager = getSystemService(LOCATION_SERVICE) as LocationManager
+            val provider = when {
+                manager.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+                manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+                else -> { toast("Ative a localização do Android nas configurações."); return }
+            }
+            status.text = "Buscando posição… mantenha o app aberto."
+            if (Build.VERSION.SDK_INT >= 30) {
+                manager.getCurrentLocation(provider, null, mainExecutor) { loc ->
+                    if (loc != null) status.text = "Localização obtida: " + loc.latitude + ", " + loc.longitude
+                    else status.text = "Não foi possível obter posição. Tente em área aberta com GPS ligado."
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                manager.requestSingleUpdate(provider, object : LocationListener {
+                    override fun onLocationChanged(loc: Location) { status.text = "Localização obtida: " + loc.latitude + ", " + loc.longitude }
+                    @Deprecated("Deprecated by Android") override fun onStatusChanged(provider: String?, statusValue: Int, extras: Bundle?) {}
+                    override fun onProviderEnabled(provider: String) {}
+                    override fun onProviderDisabled(provider: String) {}
+                }, mainLooper)
+            }
+        } catch (e: SecurityException) { toast("Permissão de localização não concedida.") }
+        catch (e: Exception) { toast("Falha ao consultar GPS: " + (e.message ?: "verifique as configurações")) }
+    }
+
     private fun toggleCamera() {
         if(prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA,false)) { sendServiceAction(DeviceSessionService.ACTION_STOP_CAMERA); return }
         if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED) {
@@ -219,6 +264,7 @@ class MainActivity : ComponentActivity() {
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<String>,grantResults:IntArray) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
         val granted=grantResults.isNotEmpty() && grantResults[0]==PackageManager.PERMISSION_GRANTED
+        if(requestCode==REQ_LOCATION) { if(granted) readCurrentLocation() else toast("Permissão de localização negada.") }
         if(granted && requestCode==REQ_CAMERA && pendingCamera) beginSession(true,prefs.getBoolean(DeviceSessionService.EXTRA_MIC,false))
         if(granted && requestCode==REQ_MIC && pendingMic) beginSession(prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA,false),true)
         pendingCamera=false; pendingMic=false; refresh()
