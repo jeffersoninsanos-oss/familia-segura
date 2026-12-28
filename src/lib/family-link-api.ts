@@ -1,27 +1,62 @@
-type AuthSession = { access_token?: string; user?: { id?: string } };
+type AuthSession = {
+  access_token?: string;
+  refresh_token?: string;
+  expires_at?: number;
+  expires_in?: number;
+  user?: { id?: string };
+};
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
-function credentials() {
+
+function config() {
   if (!SUPABASE_URL || !SUPABASE_KEY) throw new Error("Supabase não configurado no ambiente deste site.");
+  return { base: SUPABASE_URL.replace(/\/$/, ""), key: SUPABASE_KEY };
+}
+function readSession(): AuthSession {
   const raw = sessionStorage.getItem("familia-segura-auth-session");
   if (!raw) throw new Error("Sua sessão expirou. Entre novamente.");
   const session = JSON.parse(raw) as AuthSession;
   if (!session.access_token) throw new Error("Sessão inválida. Entre novamente.");
-  if (!session.user?.id) throw new Error("A sessão não contém o identificador do responsável. Saia e entre novamente.");
-  return { userId: session.user.id, base: SUPABASE_URL.replace(/\/$/, ""), key: SUPABASE_KEY, token: session.access_token };
+  return session;
 }
-async function request(path: string, init: RequestInit = {}) {
-  const { base, key, token } = credentials();
+async function refreshSession(): Promise<AuthSession> {
+  const { base, key } = config();
+  const current = readSession();
+  if (!current.refresh_token) throw new Error("Sua sessão expirou. Entre novamente.");
+  const response = await fetch(`${base}/auth/v1/token?grant_type=refresh_token`, {
+    method: "POST",
+    headers: { apikey: key, "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: current.refresh_token }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) {
+    sessionStorage.removeItem("familia-segura-auth-session");
+    throw new Error("Sua sessão expirou. Entre novamente.");
+  }
+  const merged = { ...current, ...data, expires_at: Math.floor(Date.now() / 1000) + Number(data.expires_in || 3600) };
+  sessionStorage.setItem("familia-segura-auth-session", JSON.stringify(merged));
+  return merged;
+}
+async function request(path: string, init: RequestInit = {}, retry = true) {
+  const { base, key } = config();
+  let session = readSession();
+  if (session.expires_at && session.expires_at <= Math.floor(Date.now() / 1000) + 30) {
+    session = await refreshSession();
+  }
   const response = await fetch(`${base}${path}`, {
     ...init,
     headers: {
       apikey: key,
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${session.access_token}`,
       "Content-Type": "application/json",
       ...(init.headers || {}),
     },
   });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && retry && session.refresh_token) {
+    await refreshSession();
+    return request(path, init, false);
+  }
   if (!response.ok) {
     const message = data.message || data.msg || data.details || data.hint || "Falha ao comunicar com o Supabase.";
     throw new Error(message);
@@ -32,11 +67,12 @@ export type FamilySpace = { id: string; display_name: string };
 export async function ensureFamilySpace(): Promise<FamilySpace> {
   const rows = await request("/rest/v1/family_spaces?select=id,display_name&limit=1");
   if (Array.isArray(rows) && rows[0]) return rows[0] as FamilySpace;
-  const { userId } = credentials();
+  const session = readSession();
+  if (!session.user?.id) throw new Error("A sessão não contém o identificador do responsável. Saia e entre novamente.");
   const created = await request("/rest/v1/family_spaces", {
     method: "POST",
     headers: { Prefer: "return=representation" },
-    body: JSON.stringify({ display_name: "Minha família", owner_user_id: userId }),
+    body: JSON.stringify({ display_name: "Minha família", owner_user_id: session.user.id }),
   });
   if (!Array.isArray(created) || !created[0]?.id) throw new Error("Não foi possível criar o espaço da família.");
   return created[0] as FamilySpace;
@@ -52,12 +88,11 @@ export async function createPairingInvite(): Promise<PairingInvite> {
   if (!invite?.pairing_code) throw new Error("O Supabase não retornou um código de pareamento.");
   return invite as PairingInvite;
 }
-export async function listFamilyDevices() {
+export async function listFamilyDevices(): Promise<FamilyDevice[]> {
   const family = await ensureFamilySpace();
   const rows = await request(`/rest/v1/family_device_links_v2?select=id,device_label,platform,linked_at,last_seen_at,revoked_at&family_space_id=eq.${family.id}&order=linked_at.asc`);
-  return Array.isArray(rows) ? rows : [];
+  return Array.isArray(rows) ? rows as FamilyDevice[] : [];
 }
-
 export type FamilyDevice = {
   id: string; device_label: string; platform: string;
   linked_at: string; last_seen_at: string | null; revoked_at: string | null;
