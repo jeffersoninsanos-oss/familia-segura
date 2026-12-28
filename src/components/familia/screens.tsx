@@ -7,13 +7,37 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogHeader } from "@/components/ui/dialog";
 import { DEMO_PAIRING_CODE, devices, demoAlerts, plannedFeatures } from "@/lib/family-demo";
-import { createPairingInvite, type PairingInvite } from "@/lib/family-link-api";
+import { createPairingInvite, listFamilyDevices, revokeFamilyDevice, type FamilyDevice, type PairingInvite } from "@/lib/family-link-api";
 import { useFamilyDemo } from "./app-shell";
 import { DemoMap } from "./demo-map";
 import { DeviceCard } from "./device-card";
 import { EmptyState, PageHeading, SectionHeading, Status, featureIcons } from "./primitives";
 
-export function DevicesScreen() { return <><PageHeading title="Dispositivos da família" description="Dois aparelhos. Um acordo de cuidado e confiança."/><div className="notice"><Info size={19}/><p>O espaço da família tem exatamente dois lugares. Nenhum aparelho está vinculado.</p></div><div className="device-grid">{devices.map((d, i) => <DeviceCard key={d.id} device={d} index={i}/>)}</div><section className="plain-section"><SectionHeading title="O que vem depois do vínculo" subtitle="Recursos dependem de um futuro aplicativo Android e das permissões de cada pessoa."/><FeatureList/></section></>; }
+export function DevicesScreen() {
+  const [items, setItems] = useState<FamilyDevice[]>([]);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [revoking, setRevoking] = useState("");
+  async function load() {
+    setBusy(true); setError("");
+    try { setItems(await listFamilyDevices()); }
+    catch (e) { setError(e instanceof Error ? e.message : "Não foi possível carregar os aparelhos."); }
+    finally { setBusy(false); }
+  }
+  useEffect(() => { void load(); }, []);
+  async function revoke(id: string) {
+    if (!window.confirm("Revogar o vínculo deste aparelho? Ele deixará de enviar sinais de conexão.")) return;
+    setRevoking(id);
+    try { await revokeFamilyDevice(id); toast.success("Vínculo revogado."); await load(); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível revogar."); }
+    finally { setRevoking(""); }
+  }
+  return <><PageHeading title="Dispositivos da família" description="Até dois aparelhos vinculados com autorização." action={<Button variant="outline" onClick={() => void load()} disabled={busy}>Atualizar</Button>}/>
+    {error && <div className="notice"><Info size={19}/><p>{error}</p></div>}
+    {busy ? <div className="notice"><Info size={19}/><p>Carregando aparelhos vinculados…</p></div> : items.length === 0 ? <EmptyState title="Nenhum aparelho vinculado" description="Gere um convite temporário para conectar o Android ao espaço da família." action={<Button asChild><Link to="/vinculo" search={{ device: "galaxy-j6" }}>Vincular aparelho <ArrowRight/></Link></Button>}/> :
+      <div className="device-grid">{items.map((d) => <article key={d.id} className="device-card"><div className="device-card-top"><span className="device-icon"><Smartphone size={26}/></span><Status kind={d.revoked_at ? "demo" : "safe"}>{d.revoked_at ? "Revogado" : "Vinculado"}</Status></div><h3>{d.device_label || "Android"}</h3><p>{(d.platform || "android").toUpperCase()} · Vinculado em {new Date(d.linked_at).toLocaleString("pt-BR")}</p><p>Último sinal: {d.last_seen_at ? new Date(d.last_seen_at).toLocaleString("pt-BR") : "Ainda não recebido"}</p>{!d.revoked_at && <Button variant="destructive" size="sm" onClick={() => void revoke(d.id)} disabled={revoking === d.id}>{revoking === d.id ? "Revogando…" : "Revogar vínculo"}</Button>}</article>)}</div>}
+    <section className="plain-section"><SectionHeading title="Limites desta versão" subtitle="O vínculo e o sinal de conexão são reais; recursos de monitoramento permanecem desativados até implementação e consentimento próprios."/><FeatureList/></section></>;
+}
 export function FeatureList() { return <div className="feature-grid">{plannedFeatures.map(f => { const Icon = featureIcons[f.icon]; return <article key={f.id} className="feature-row"><span className="feature-icon"><Icon size={21}/></span><div><div className="feature-title"><h3>{f.title}</h3><Status>Planejado</Status></div><p>{f.description}</p></div></article>; })}</div>; }
 export function MapScreen() { return <><PageHeading title="Mapa da família" description="Presença compartilhada, nunca vigilância escondida." action={<Status kind="demo">Dados fictícios</Status>}/><DemoMap expanded/><div className="notice mt-5"><Info size={19}/><p>Este cenário é uma ilustração sem coordenadas reais. Nenhum marcador representa uma pessoa ou um dispositivo.</p></div><section className="plain-section"><SectionHeading title="Localização compartilhada"/><EmptyState title="Ainda não há localizações" description="Os dois aparelhos aguardam vínculo e consentimento. O GPS e o histórico estão planejados, não ativos." action={<Button variant="outline" asChild><Link to="/vinculo" search={{ device: "galaxy-j6" }}>Conhecer o vínculo <ArrowRight/></Link></Button>}/></section></>; }
 export function AlertsScreen() {
