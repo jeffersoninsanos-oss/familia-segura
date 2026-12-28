@@ -6,6 +6,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
@@ -24,6 +26,8 @@ import java.util.concurrent.Executors
 class LocationTrackingService : Service(), LocationListener {
     private val io = Executors.newSingleThreadExecutor()
     private lateinit var manager: LocationManager
+    private lateinit var connectivityManager: ConnectivityManager
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val prefs by lazy { getSharedPreferences("device_session_state", Context.MODE_PRIVATE) }
     private val queuePrefs by lazy { getSharedPreferences("location_outbox", Context.MODE_PRIVATE) }
 
@@ -32,7 +36,15 @@ class LocationTrackingService : Service(), LocationListener {
         createChannel()
         startForeground(NOTIFICATION_ID, notification())
         manager = getSystemService(LOCATION_SERVICE) as LocationManager
+        connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            networkCallback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) { io.execute { syncQueuedPoints() } }
+            }
+            try { connectivityManager.registerDefaultNetworkCallback(networkCallback!!) } catch (_: Exception) {}
+        }
         beginUpdates()
+        io.execute { syncQueuedPoints() }
     }
 
     private fun beginUpdates() {
@@ -43,14 +55,17 @@ class LocationTrackingService : Service(), LocationListener {
             if (manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 30_000L, 10f, this)
                 manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { onLocationChanged(it) }
-            } else if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+            }
+            if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 60_000L, 25f, this)
+                if (!manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let { onLocationChanged(it) }
             }
         } catch (_: SecurityException) { stopSelf() }
     }
 
     override fun onLocationChanged(location: Location) {
         val point = JSONObject()
+            .put("client_point_id", java.util.UUID.randomUUID().toString())
             .put("latitude", location.latitude)
             .put("longitude", location.longitude)
             .put("accuracy_m", location.accuracy.toDouble())
@@ -76,6 +91,7 @@ class LocationTrackingService : Service(), LocationListener {
             val point = queue.optJSONObject(i) ?: continue
             try {
                 val body = JSONObject()
+                    .put("p_client_point_id", point.getString("client_point_id"))
                     .put("p_device_uuid", deviceId)
                     .put("p_device_secret", deviceSecret)
                     .put("p_latitude", point.getDouble("latitude"))
@@ -117,6 +133,7 @@ class LocationTrackingService : Service(), LocationListener {
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
         try { manager.removeUpdates(this) } catch (_: Exception) {}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) { try { networkCallback?.let { connectivityManager.unregisterNetworkCallback(it) } } catch (_: Exception) {} }
         io.shutdown()
         super.onDestroy()
     }
