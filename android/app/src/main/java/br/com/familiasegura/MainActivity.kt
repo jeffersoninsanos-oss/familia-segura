@@ -7,131 +7,231 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.UUID
+import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        private const val BASE = "https://cjgtrofbkgkzowjwvjix.supabase.co"
+        private const val REQ_CAMERA = 201
+        private const val REQ_MIC = 202
+        private const val REQ_NOTIF = 203
+    }
+    private val io = Executors.newSingleThreadExecutor()
+    private val prefs by lazy { getSharedPreferences("device_session_state", MODE_PRIVATE) }
     private lateinit var status: TextView
     private lateinit var cameraButton: Button
     private lateinit var micButton: Button
+    private lateinit var email: EditText
+    private lateinit var password: EditText
+    private lateinit var key: EditText
+    private lateinit var code: EditText
     private var pendingCamera = false
     private var pendingMic = false
-    private val requestCamera = 201
-    private val requestMic = 202
-    private val requestNotifications = 203
-    private val prefs by lazy { getSharedPreferences("device_session_state", MODE_PRIVATE) }
+
+    private fun secret(name: String) = SecureStore.get(this, name)
+    private fun save(name: String, value: String) = SecureStore.put(this, name, value)
+    private fun apiKey() = secret("supabase_publishable_key") ?: ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val scroll = ScrollView(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(28, 36, 28, 28)
+            setPadding(26, 28, 26, 28)
             setBackgroundColor(Color.rgb(246, 248, 251))
         }
-        val title = TextView(this).apply {
-            text = "Família Segura"
-            textSize = 27f
+        scroll.addView(root)
+        root.addView(TextView(this).apply {
+            text = "Família Segura"; textSize = 27f; gravity = Gravity.CENTER
             setTextColor(Color.rgb(22, 82, 60))
-            gravity = Gravity.CENTER
-        }
-        val intro = TextView(this).apply {
-            text = "As sessões autorizadas continuam ativas ao sair desta tela. Uma notificação permanente informa quando câmera ou microfone estão em uso."
-            textSize = 15f
-            setPadding(0, 18, 0, 18)
-        }
-        cameraButton = Button(this).apply { setOnClickListener { toggleCamera() } }
-        micButton = Button(this).apply { setOnClickListener { toggleMic() } }
-        status = TextView(this).apply {
-            textSize = 15f
-            setTextColor(Color.DKGRAY)
-            setPadding(0, 20, 0, 16)
-        }
-        val stop = Button(this).apply {
-            text = "Parar todas as sessões"
-            setOnClickListener { sendServiceAction(DeviceSessionService.ACTION_STOP_ALL) }
-        }
-        val note = TextView(this).apply {
-            text = "Privacidade: esta versão mantém a câmera e o microfone ativos localmente, sem transmitir ou gravar mídia. O Android mostra uma notificação enquanto a sessão está ativa. Inicie cada recurso com o aplicativo aberto; o painel remoto ainda será integrado em uma etapa posterior."
-            textSize = 13f
-            setTextColor(Color.rgb(75, 75, 75))
-            setPadding(0, 18, 0, 12)
-        }
-        root.addView(title); root.addView(intro); root.addView(cameraButton)
-        root.addView(micButton); root.addView(stop); root.addView(status); root.addView(note)
-        setContentView(root)
+        })
+        root.addView(label("Entre com o mesmo e-mail e senha do painel no computador."))
+        root.addView(section("Configuração de conexão"))
+        key = field("Chave publicável do Supabase (sb_publishable_…)", false)
+        key.setText(apiKey()); root.addView(key)
+        root.addView(button("Salvar chave de conexão") {
+            val v = key.text.toString().trim()
+            if (!v.startsWith("sb_publishable_") && !v.startsWith("eyJ")) toast("Informe a chave publicável correta.")
+            else { save("supabase_publishable_key", v); toast("Chave salva com proteção do Android.") }
+        })
+        root.addView(section("Login do responsável"))
+        email = field("E-mail da conta do painel", false); root.addView(email)
+        password = field("Senha da conta", true); root.addView(password)
+        root.addView(button("Entrar no Família Segura") { login() })
+        root.addView(button("Sair da conta neste celular") {
+            SecureStore.remove(this, "auth_access_token")
+            SecureStore.remove(this, "auth_user_id")
+            toast("Sessão encerrada.")
+        })
+        root.addView(section("Vincular este celular ao painel"))
+        root.addView(label("Gere um código no painel do computador e digite-o aqui. Ele expira em 10 minutos e só pode ser usado uma vez."))
+        code = field("Código de pareamento", false); root.addView(code)
+        root.addView(button("Vincular ao painel") { pair() })
+        root.addView(button("Verificar conexão") { heartbeat() })
+        root.addView(section("Recursos locais autorizados"))
+        root.addView(label("Câmera e microfone funcionam somente com sua autorização no Android. Nesta versão, não há transmissão de áudio ou vídeo para o painel."))
+        cameraButton = button("Ativar câmera") { toggleCamera() }; root.addView(cameraButton)
+        micButton = button("Ativar microfone") { toggleMic() }; root.addView(micButton)
+        root.addView(button("Parar todas as sessões") { sendServiceAction(DeviceSessionService.ACTION_STOP_ALL) })
+        status = label(""); root.addView(status)
+        root.addView(label("Privacidade: a senha não é armazenada. A sessão e a credencial do dispositivo ficam protegidas pelo Android Keystore. O pareamento não ativa câmera, microfone ou localização remotamente."))
+        setContentView(scroll)
         requestNotificationPermissionIfNeeded()
         refresh()
     }
 
-    private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), requestNotifications)
+    private fun section(s: String) = TextView(this).apply {
+        text = s; textSize = 18f; setTextColor(Color.rgb(22,82,60)); setPadding(0,22,0,8)
+    }
+    private fun label(s: String) = TextView(this).apply {
+        text = s; textSize = 14f; setTextColor(Color.DKGRAY); setPadding(0,8,0,10)
+    }
+    private fun field(h: String, isPassword: Boolean) = EditText(this).apply {
+        hint = h; textSize = 15f; setSingleLine(true); setPadding(16,10,16,10)
+        inputType = if (isPassword) android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD else android.text.InputType.TYPE_CLASS_TEXT
+    }
+    private fun button(s: String, action: () -> Unit) = Button(this).apply {
+        text = s; isAllCaps = false; setOnClickListener { action() }
+    }
+
+    private fun login() {
+        if (apiKey().isBlank()) { toast("Salve primeiro a chave publicável."); return }
+        val mail = email.text.toString().trim()
+        val pass = password.text.toString()
+        if (mail.isBlank() || pass.isBlank()) { toast("Informe e-mail e senha."); return }
+        runTask("Autenticando…") {
+            val data = request("/auth/v1/token?grant_type=password", JSONObject().put("email",mail).put("password",pass), null)
+            val access = data.optString("access_token")
+            val uid = data.optJSONObject("user")?.optString("id").orEmpty()
+            if (access.isBlank() || uid.isBlank()) throw Exception("Login sem sessão válida.")
+            save("auth_access_token", access); save("auth_user_id", uid)
+            password.setText("")
+            "Login realizado. Agora você pode vincular o celular."
         }
+    }
+
+    private fun pair() {
+        val token = secret("auth_access_token")
+        if (token.isNullOrBlank()) { toast("Entre primeiro com a conta do painel."); return }
+        val pairingCode = code.text.toString().trim().uppercase()
+        if (pairingCode.length < 8) { toast("Digite o código completo do painel."); return }
+        runTask("Vinculando…") {
+            val deviceId = prefs.getString("device_uuid", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("device_uuid",it).apply() }
+            val body = JSONObject().put("p_pairing_code",pairingCode)
+                .put("p_device_uuid",deviceId)
+                .put("p_device_label",(Build.MANUFACTURER + " " + Build.MODEL).take(80))
+                .put("p_platform","android")
+            val result = rpc("redeem_device_pairing_invite_v2",body,null)
+            val row = if (result is JSONArray) result.optJSONObject(0) else result as? JSONObject
+            val deviceSecret = row?.optString("device_secret").orEmpty()
+            if (deviceSecret.isBlank()) throw Exception("O servidor não retornou a credencial do aparelho.")
+            save("device_secret",deviceSecret)
+            save("device_link_id",row?.optString("device_link_id").orEmpty())
+            code.setText("")
+            "Celular vinculado com sucesso ao painel."
+        }
+    }
+
+    private fun heartbeat() {
+        val deviceSecret = secret("device_secret")
+        val deviceId = prefs.getString("device_uuid",null)
+        if (deviceSecret.isNullOrBlank() || deviceId.isNullOrBlank()) { toast("Este celular ainda não foi vinculado."); return }
+        runTask("Verificando vínculo…") {
+            val result = rpc("device_pairing_heartbeat_v2",JSONObject().put("p_device_uuid",deviceId).put("p_device_secret",deviceSecret),null)
+            val ok = when(result) { is JSONArray -> result.optBoolean(0); is JSONObject -> result.optBoolean("device_pairing_heartbeat_v2"); is Boolean -> result; else -> result.toString().contains("true") }
+            if (!ok) throw Exception("Vínculo não confirmado. Gere outro código no painel.")
+            "Conexão confirmada com o painel."
+        }
+    }
+
+    private fun runTask(wait: String, task: () -> String) {
+        status.text = wait
+        io.execute {
+            try { val msg = task(); runOnUiThread { status.text=msg; toast(msg) } }
+            catch(e: Exception) { val msg=e.message ?: "Falha de comunicação."; runOnUiThread { status.text=msg; toast(msg) } }
+        }
+    }
+
+    private fun request(path: String, body: JSONObject, access: String?): JSONObject {
+        val publishable = apiKey()
+        if (publishable.isBlank()) throw Exception("Chave publicável não configurada.")
+        val conn = (URL(BASE+path).openConnection() as HttpURLConnection).apply {
+            requestMethod="POST"; connectTimeout=15000; readTimeout=15000
+            setRequestProperty("apikey",publishable)
+            setRequestProperty("Authorization","Bearer " + (access ?: publishable))
+            setRequestProperty("Content-Type","application/json")
+            doOutput=true; outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        }
+        val statusCode=conn.responseCode
+        val stream=if(statusCode in 200..299) conn.inputStream else conn.errorStream
+        val text=stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        conn.disconnect()
+        if(statusCode !in 200..299) {
+            val message=try { val j=JSONObject(text); j.optString("message").ifBlank { j.optString("msg").ifBlank { j.optString("error_description").ifBlank { text } } } } catch(_:Exception) { text }
+            throw Exception(message.ifBlank { "Erro HTTP $statusCode" })
+        }
+        return if(text.trim().startsWith("[")) JSONObject().put("_array",JSONArray(text)) else JSONObject(text)
+    }
+    private fun rpc(name:String, body:JSONObject, access:String?): Any {
+        val result=request("/rest/v1/rpc/"+name,body,access)
+        return result.opt("_array") ?: result
     }
 
     private fun toggleCamera() {
-        if (prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA, false)) {
-            sendServiceAction(DeviceSessionService.ACTION_STOP_CAMERA)
-            return
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            pendingCamera = true
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), requestCamera)
-        } else {
-            beginSession(true, prefs.getBoolean(DeviceSessionService.EXTRA_MIC, false))
-        }
+        if(prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA,false)) { sendServiceAction(DeviceSessionService.ACTION_STOP_CAMERA); return }
+        if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED) {
+            pendingCamera=true; ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.CAMERA),REQ_CAMERA)
+        } else beginSession(true,prefs.getBoolean(DeviceSessionService.EXTRA_MIC,false))
     }
-
     private fun toggleMic() {
-        if (prefs.getBoolean(DeviceSessionService.EXTRA_MIC, false)) {
-            sendServiceAction(DeviceSessionService.ACTION_STOP_MIC)
-            return
+        if(prefs.getBoolean(DeviceSessionService.EXTRA_MIC,false)) { sendServiceAction(DeviceSessionService.ACTION_STOP_MIC); return }
+        if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
+            pendingMic=true; ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.RECORD_AUDIO),REQ_MIC)
+        } else beginSession(prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA,false),true)
+    }
+    private fun beginSession(camera:Boolean,mic:Boolean) {
+        if(!camera && !mic) return
+        val intent=Intent(this,DeviceSessionService::class.java).apply {
+            action=DeviceSessionService.ACTION_START
+            putExtra(DeviceSessionService.EXTRA_CAMERA,camera); putExtra(DeviceSessionService.EXTRA_MIC,mic)
         }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            pendingMic = true
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), requestMic)
-        } else {
-            beginSession(prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA, false), true)
-        }
+        ContextCompat.startForegroundService(this,intent)
+        window.decorView.postDelayed({refresh()},500)
     }
-
-    private fun beginSession(camera: Boolean, mic: Boolean) {
-        if (!camera && !mic) return
-        val intent = Intent(this, DeviceSessionService::class.java).apply {
-            action = DeviceSessionService.ACTION_START
-            putExtra(DeviceSessionService.EXTRA_CAMERA, camera)
-            putExtra(DeviceSessionService.EXTRA_MIC, mic)
-        }
-        ContextCompat.startForegroundService(this, intent)
-        window.decorView.postDelayed({ refresh() }, 500)
+    private fun sendServiceAction(action:String) {
+        startService(Intent(this,DeviceSessionService::class.java).setAction(action))
+        window.decorView.postDelayed({refresh()},500)
     }
-
-    private fun sendServiceAction(action: String) {
-        startService(Intent(this, DeviceSessionService::class.java).setAction(action))
-        window.decorView.postDelayed({ refresh() }, 500)
+    private fun requestNotificationPermissionIfNeeded() {
+        if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(this,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+            ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.POST_NOTIFICATIONS),REQ_NOTIF)
     }
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
-        if (granted && requestCode == requestCamera && pendingCamera) beginSession(true, prefs.getBoolean(DeviceSessionService.EXTRA_MIC, false))
-        if (granted && requestCode == requestMic && pendingMic) beginSession(prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA, false), true)
-        pendingCamera = false; pendingMic = false
-        refresh()
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<String>,grantResults:IntArray) {
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        val granted=grantResults.isNotEmpty() && grantResults[0]==PackageManager.PERMISSION_GRANTED
+        if(granted && requestCode==REQ_CAMERA && pendingCamera) beginSession(true,prefs.getBoolean(DeviceSessionService.EXTRA_MIC,false))
+        if(granted && requestCode==REQ_MIC && pendingMic) beginSession(prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA,false),true)
+        pendingCamera=false; pendingMic=false; refresh()
     }
-
     private fun refresh() {
-        val camera = prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA, false)
-        val mic = prefs.getBoolean(DeviceSessionService.EXTRA_MIC, false)
-        cameraButton.text = if (camera) "Desativar câmera" else "Ativar câmera"
-        micButton.text = if (mic) "Desativar microfone" else "Ativar microfone"
-        status.text = "Câmera: ${if (camera) "ATIVA" else "parada"}  |  Microfone: ${if (mic) "ATIVO" else "parado"}"
+        if(!::status.isInitialized) return
+        val cam=prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA,false)
+        val mic=prefs.getBoolean(DeviceSessionService.EXTRA_MIC,false)
+        cameraButton.text=if(cam) "Desativar câmera" else "Ativar câmera"
+        micButton.text=if(mic) "Desativar microfone" else "Ativar microfone"
+        status.text="Câmera: ${if(cam) "ATIVA" else "parada"} | Microfone: ${if(mic) "ATIVO" else "parado"} | Pareamento: ${if(secret("device_secret").isNullOrBlank()) "pendente" else "registrado"}"
     }
-
-    override fun onResume() { super.onResume(); refresh() }
+    private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_LONG).show()
+    override fun onResume(){ super.onResume(); if(::status.isInitialized) refresh() }
+    override fun onDestroy(){ io.shutdown(); super.onDestroy() }
 }
