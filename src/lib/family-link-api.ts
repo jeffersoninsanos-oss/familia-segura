@@ -57,3 +57,14 @@ export async function listFamilyDevices() {
   const rows = await request(`/rest/v1/family_device_links_v2?select=id,device_label,platform,linked_at,last_seen_at,revoked_at&family_space_id=eq.${family.id}&order=linked_at.asc`);
   return Array.isArray(rows) ? rows : [];
 }
+
+export type FamilyDevice = {
+  id: string; device_label: string; platform: string;
+  linked_at: string; last_seen_at: string | null; revoked_at: string | null;
+};
+export async function revokeFamilyDevice(deviceLinkId: string): Promise<void> {
+  await request("/rest/v1/rpc/revoke_family_device_v2", {
+    method: "POST",
+    body: JSON.stringify({ p_device_link_id: deviceLinkId }),
+  });
+}
