@@ -32,7 +32,8 @@ begin
      or p_latitude is null or p_longitude is null
      or p_latitude < -90 or p_latitude > 90
      or p_longitude < -180 or p_longitude > 180
-     or p_recorded_at is null then
+     or p_recorded_at is null
+     or p_recorded_at > now() + interval '5 minutes' then
     return false;
   end if;
 
