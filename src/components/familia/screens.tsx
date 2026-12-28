@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogHeader } from "@/components/ui/dialog";
 import { DEMO_PAIRING_CODE, devices, demoAlerts, plannedFeatures } from "@/lib/family-demo";
-import { createPairingInvite, listFamilyDevices, revokeFamilyDevice, type FamilyDevice, type PairingInvite } from "@/lib/family-link-api";
+import { createPairingInvite, listFamilyDevices, listFamilyLocations, revokeFamilyDevice, type FamilyDevice, type PairingInvite } from "@/lib/family-link-api";
 import { useFamilyDemo } from "./app-shell";
 import { DemoMap } from "./demo-map";
 import { DeviceCard } from "./device-card";
@@ -46,7 +46,55 @@ export function DevicesScreen() {
     <section className="plain-section"><SectionHeading title="Status do aparelho" subtitle="Bateria e conexão são atualizadas periodicamente pelo Android quando há internet. O intervalo do sistema pode variar."/><p className="helper">A localização, câmera e microfone não são ativados por esta tela. Cada recurso sensível exige autorização própria no aparelho.</p></section></>;
 }
 export function FeatureList() { return <div className="feature-grid">{plannedFeatures.map(f => { const Icon = featureIcons[f.icon]; return <article key={f.id} className="feature-row"><span className="feature-icon"><Icon size={21}/></span><div><div className="feature-title"><h3>{f.title}</h3><Status>Planejado</Status></div><p>{f.description}</p></div></article>; })}</div>; }
-export function MapScreen() { return <><PageHeading title="Mapa da família" description="Presença compartilhada, nunca vigilância escondida." action={<Status kind="demo">Dados fictícios</Status>}/><DemoMap expanded/><div className="notice mt-5"><Info size={19}/><p>Este cenário é uma ilustração sem coordenadas reais. Nenhum marcador representa uma pessoa ou um dispositivo.</p></div><section className="plain-section"><SectionHeading title="Localização compartilhada"/><EmptyState title="Ainda não há localizações" description="Os dois aparelhos aguardam vínculo e consentimento. O GPS e o histórico estão planejados, não ativos." action={<Button variant="outline" asChild><Link to="/vinculo" search={{ device: "galaxy-j6" }}>Conhecer o vínculo <ArrowRight/></Link></Button>}/></section></>; }
+export function MapScreen() {
+  const [locations, setLocations] = useState<import("@/lib/family-link-api").DeviceLocation[]>([]);
+  const [devicesNow, setDevicesNow] = useState<FamilyDevice[]>([]);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  async function load() {
+    try {
+      const [points, linked] = await Promise.all([listFamilyLocations(), listFamilyDevices()]);
+      setLocations(points);
+      setDevicesNow(linked);
+      setError("");
+    } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível consultar as localizações."); }
+    finally { setBusy(false); }
+  }
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const latestByDevice = devicesNow.filter(d => !d.revoked_at).map(d => ({
+    device: d,
+    point: locations.find(p => p.device_link_id === d.id) ?? null,
+  }));
+  const latest = locations[0] ?? null;
+  const mapUrl = latest
+    ? `https://www.openstreetmap.org/export/embed.html?bbox=${latest.longitude - 0.025}%2C${latest.latitude - 0.018}%2C${latest.longitude + 0.025}%2C${latest.latitude + 0.018}&layer=mapnik&marker=${latest.latitude}%2C${latest.longitude}`
+    : "https://www.openstreetmap.org/export/embed.html?bbox=-46.98%2C-23.72%2C-46.85%2C-23.58&layer=mapnik";
+  return <>
+    <PageHeading title="Mapa da família" description="Localizações compartilhadas pelos aparelhos autorizados." action={<Button variant="outline" onClick={() => void load()} disabled={busy}>Atualizar</Button>}/>
+    {error && <div className="notice"><Info size={19}/><p>{error}</p></div>}
+    <section className="plain-section">
+      <SectionHeading title="Mapa de localização" subtitle="Mapa OpenStreetMap. A visualização do mapa exige internet no computador."/>
+      <div style={{width:"100%",height:460,borderRadius:16,overflow:"hidden",border:"1px solid var(--border)"}}>
+        <iframe title="Mapa de localização compartilhada" src={mapUrl} style={{width:"100%",height:"100%",border:0}} loading="lazy"/>
+      </div>
+      {latest && <p className="helper">Último ponto: {latest.latitude.toFixed(6)}, {latest.longitude.toFixed(6)} · <a href={`https://www.openstreetmap.org/?mlat=${latest.latitude}&mlon=${latest.longitude}#map=17/${latest.latitude}/${latest.longitude}`} target="_blank" rel="noreferrer">Abrir mapa completo</a></p>}
+    </section>
+    <section className="plain-section">
+      <SectionHeading title="Última posição de cada aparelho" subtitle="O painel atualiza a consulta a cada 30 segundos enquanto estiver aberto."/>
+      {busy ? <div className="notice"><Info size={18}/><p>Consultando localizações…</p></div> : latestByDevice.length === 0 ? <EmptyState title="Nenhum aparelho vinculado" description="Vincule um aparelho para iniciar o compartilhamento de localização com consentimento."/> :
+        <div className="device-grid">{latestByDevice.map(({device,point}) => <article className="device-card" key={device.id}>
+          <div className="device-card-top"><span className="device-icon"><MapPin size={24}/></span><Status kind={point ? "safe" : "demo"}>{point ? "Posição recebida" : "Aguardando GPS"}</Status></div>
+          <h3>{device.device_label || "Android"}</h3>
+          {point ? <><p>{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</p><p>Registrada: {new Date(point.recorded_at).toLocaleString("pt-BR")}</p><p>Precisão: {point.accuracy_m != null ? `±${Math.round(point.accuracy_m)} metros` : "Não informada"}</p><a href={`https://www.openstreetmap.org/?mlat=${point.latitude}&mlon=${point.longitude}#map=17/${point.latitude}/${point.longitude}`} target="_blank" rel="noreferrer">Abrir esta posição no mapa</a></> : <p>O aparelho ainda não enviou uma localização.</p>}
+        </article>)}</div>}
+    </section>
+    <div className="notice"><Info size={19}/><p>O GPS pode registrar pontos sem internet no celular. O painel remoto só recebe esses pontos quando houver internet ou uma rede local configurada. A localização é compartilhada de forma visível e pode ser interrompida no Android.</p></div>
+  </>;
+}
 export function AlertsScreen() {
   const [samples, setSamples] = useState(true);
   return <><PageHeading title="Alertas da família" description="Avisos relevantes, com transparência em cada detalhe."/><div className="tab-bar"><Button variant={samples ? "secondary" : "ghost"} onClick={() => setSamples(true)}>Exemplos demonstrativos</Button><Button variant={!samples ? "secondary" : "ghost"} onClick={() => setSamples(false)}>Alertas reais <span className="tiny-count">0</span></Button></div>{samples ? <><div className="notice"><Info size={19}/><p>Todos os avisos abaixo são fictícios. Nenhum evento aconteceu e nenhuma notificação foi enviada.</p></div><div className="full-alert-list">{demoAlerts.map(a => { const Icon = featureIcons[a.icon]; return <article key={a.id} className="full-alert"><span className="alert-icon"><Icon size={23}/></span><div><Status kind="demo">Exemplo fictício</Status><h3>{a.title}</h3><p>{a.description}</p></div><span className="planned-label">Planejado</span></article>; })}</div></> : <EmptyState title="Nenhum alerta real" description="Não há dispositivos vinculados ou coleta de dados. As notificações são um recurso planejado."/>}</>;
