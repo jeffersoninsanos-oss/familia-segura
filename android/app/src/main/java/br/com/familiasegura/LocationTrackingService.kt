@@ -59,7 +59,7 @@ class LocationTrackingService : Service(), LocationListener {
         synchronized(queuePrefs) {
             val queue = try { JSONArray(queuePrefs.getString("points", "[]")) } catch (_: Exception) { JSONArray() }
             queue.put(point)
-            while (queue.length() > 1000) queue.remove(0)
+            while (queue.length() > 10000) queue.remove(0)
             queuePrefs.edit().putString("points", queue.toString()).apply()
         }
         io.execute { syncQueuedPoints() }
