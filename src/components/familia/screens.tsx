@@ -41,9 +41,51 @@ export function PairingScreen({ deviceId }: { deviceId: string }) {
 }
 export function LoginScreen() {
   const [signup, setSignup] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
   const { dark, toggleTheme } = useFamilyDemo();
-  function submit(e: FormEvent<HTMLFormElement>) { e.preventDefault(); e.currentTarget.reset(); setSubmitted(true); }
-  return <div className="login-page"><header><Link to="/" className="login-brand"><span className="brand-mark"><ShieldCheck/></span>Família Segura</Link><Button variant="ghost" size="icon" aria-label={dark ? "Usar tema claro" : "Usar tema escuro"} onClick={toggleTheme}>{dark ? <Sun/> : <Moon/>}</Button></header><main className="login-content"><span className="login-emblem"><ShieldCheck size={39}/></span><Status kind="demo">Acesso demonstrativo</Status><h1>{signup ? "O cuidado começa aqui." : "Seu espaço de confiança."}</h1><p>{signup ? "Crie os primeiros acordos da sua família." : "Bem-vindo ao Família Segura."}</p><div className="login-tabs"><Button variant={!signup ? "secondary" : "ghost"} onClick={() => { setSignup(false); setSubmitted(false); }}>Entrar</Button><Button variant={signup ? "secondary" : "ghost"} onClick={() => { setSignup(true); setSubmitted(false); }}>Criar conta</Button></div>{submitted ? <div className="login-feedback" role="status"><Info size={28}/><h2>{signup ? "Nenhuma conta foi criada" : "Nenhum acesso foi autenticado"}</h2><p>A autenticação não está configurada. Os dados preenchidos não foram enviados nem armazenados.</p><Button asChild><Link to="/">Explorar demonstração <ArrowRight/></Link></Button><Button variant="link" onClick={() => setSubmitted(false)}>Voltar ao formulário</Button></div> : <form onSubmit={submit}>{signup && <label>Nome do responsável<Input name="name" autoComplete="name" placeholder="Como podemos chamar você?" required maxLength={80}/></label>}<label>E-mail<div className="input-icon"><Mail size={17}/><Input name="email" type="email" autoComplete="email" placeholder="seu@email.com" required/></div></label><label>Senha<div className="input-icon"><KeyRound size={17}/><Input name="password" type={showPassword ? "text" : "password"} autoComplete={signup ? "new-password" : "current-password"} minLength={8} placeholder="Pelo menos 8 caracteres" required/><Button variant="ghost" size="icon" type="button" aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"} onClick={() => setShowPassword(!showPassword)}><Eye/></Button></div></label>{signup && <label className="consent-checkbox"><input type="checkbox" required/><span>Entendi que este é um formulário demonstrativo e nenhuma conta real será criada.</span></label>}<Button className="w-full" type="submit">{signup ? "Simular cadastro" : "Simular entrada"}<ArrowRight/></Button><p className="helper login-disclaimer">Sem autenticação configurada. Não use sua senha real.</p></form>}<div className="login-divider"><span>ou conheça o painel</span></div><Button variant="outline" className="w-full" asChild><Link to="/">Explorar sem criar conta <ArrowRight/></Link></Button><p className="login-privacy"><LockKeyhole size={14}/>Privacidade desde o primeiro passo.</p><Link className="privacy-text-link" to="/privacidade">Permissões e privacidade</Link></main><footer>Painel web instalável · sem aplicativo Android nativo</footer></div>;
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setMessage("");
+    const form = new FormData(e.currentTarget);
+    const email = String(form.get("email") || "").trim().toLowerCase();
+    const password = String(form.get("password") || "");
+    const name = String(form.get("name") || "").trim();
+    const url = import.meta.env.VITE_SUPABASE_URL;
+    const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+    if (!url || !key) {
+      setMessage("A conexão com o Supabase ainda não está configurada. Confira VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY no Vercel.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const endpoint = signup ? "/auth/v1/signup" : "/auth/v1/token?grant_type=password";
+      const response = await fetch(`${url.replace(/\\/$/, "")}${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: key },
+        body: JSON.stringify(signup ? { email, password, data: { full_name: name } } : { email, password }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = data.msg || data.message || data.error_description || data.error || "Não foi possível concluir a solicitação.";
+        throw new Error(detail);
+      }
+      if (signup && !data.access_token) {
+        setMessage("Cadastro enviado! Verifique seu e-mail para confirmar a conta. Depois volte aqui e entre.");
+      } else if (data.access_token) {
+        sessionStorage.setItem("familia-segura-auth-session", JSON.stringify(data));
+        window.location.assign("/");
+      } else {
+        setMessage("Resposta inesperada do serviço de autenticação. Tente novamente.");
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Falha ao conectar com o serviço. Confira sua internet e tente novamente.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="login-page"><header><Link to="/" className="login-brand"><span className="brand-mark"><ShieldCheck/></span>Família Segura</Link><Button variant="ghost" size="icon" aria-label={dark ? "Usar tema claro" : "Usar tema escuro"} onClick={toggleTheme}>{dark ? <Sun/> : <Moon/>}</Button></header><main className="login-content"><span className="login-emblem"><ShieldCheck size={39}/></span><Status kind="safe">Acesso protegido</Status><h1>{signup ? "O cuidado começa aqui." : "Seu espaço de confiança."}</h1><p>{signup ? "Crie a conta responsável pela sua família." : "Entre para acessar seu espaço familiar."}</p><div className="login-tabs"><Button variant={!signup ? "secondary" : "ghost"} onClick={() => { setSignup(false); setMessage(""); }}>Entrar</Button><Button variant={signup ? "secondary" : "ghost"} onClick={() => { setSignup(true); setMessage(""); }}>Criar conta</Button></div><form onSubmit={submit}>{signup && <label>Nome do responsável<Input name="name" autoComplete="name" placeholder="Como podemos chamar você?" required maxLength={80}/></label>}<label>E-mail<div className="input-icon"><Mail size={17}/><Input name="email" type="email" autoComplete="email" placeholder="seu@email.com" required/></div></label><label>Senha<div className="input-icon"><KeyRound size={17}/><Input name="password" type={showPassword ? "text" : "password"} autoComplete={signup ? "new-password" : "current-password"} minLength={8} placeholder="Pelo menos 8 caracteres" required/><Button variant="ghost" size="icon" type="button" aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"} onClick={() => setShowPassword(!showPassword)}><Eye/></Button></div></label>{signup && <label className="consent-checkbox"><input type="checkbox" required/><span>Concordo em criar uma conta e aceito os termos de uso e a política de privacidade.</span></label>}<Button className="w-full" type="submit" disabled={busy}>{busy ? "Aguarde..." : signup ? "Criar minha conta" : "Entrar"}<ArrowRight/></Button>{message && <div className="login-feedback" role="alert"><Info size={22}/><p>{message}</p></div>}<p className="helper login-disclaimer">Sua senha é enviada diretamente ao Supabase por conexão segura. Nunca compartilhe sua senha.</p></form><div className="login-divider"><span>privacidade e segurança</span></div><Button variant="outline" className="w-full" asChild><Link to="/privacidade">Conhecer as permissões <ArrowRight/></Link></Button><p className="login-privacy"><LockKeyhole size={14}/>Acesso individual e protegido.</p></main><footer>Painel web Família Segura</footer></div>;
 }
