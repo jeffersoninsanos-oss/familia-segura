@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
         private const val REQ_MIC = 202
         private const val REQ_NOTIF = 203
         private const val REQ_LOCATION = 204
+        private const val REQ_BACKGROUND_LOCATION = 205
     }
     private val io = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("device_session_state", MODE_PRIVATE) }
@@ -199,8 +200,9 @@ class MainActivity : ComponentActivity() {
 
     private fun toggleLocationTracking() {
         if (prefs.getBoolean("location_tracking_enabled", false)) {
-            stopService(Intent(this, LocationTrackingService::class.java))
-            prefs.edit().putBoolean("location_tracking_enabled", false).apply()
+            startService(Intent(this, LocationTrackingService::class.java).setAction(LocationTrackingService.ACTION_STOP))
+            prefs.edit().putBoolean("location_tracking_enabled", false)
+                .putString("location_service_status", "Compartilhamento interrompido pelo usuário.").apply()
             locationButton.text = "Iniciar compartilhamento de localização"
             toast("Compartilhamento de localização interrompido.")
             return
@@ -209,6 +211,11 @@ class MainActivity : ComponentActivity() {
         val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (!fine && !coarse) {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BACKGROUND_LOCATION)
             return
         }
         startLocationTracking()
@@ -307,7 +314,18 @@ class MainActivity : ComponentActivity() {
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<String>,grantResults:IntArray) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
         val granted=grantResults.isNotEmpty() && grantResults[0]==PackageManager.PERMISSION_GRANTED
-        if(requestCode==REQ_LOCATION) { if(granted) startLocationTracking() else toast("Permissão de localização negada.") }
+        if(requestCode==REQ_LOCATION) {
+            if(granted) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BACKGROUND_LOCATION)
+                } else startLocationTracking()
+            } else toast("Permissão de localização negada.")
+        }
+        if(requestCode==REQ_BACKGROUND_LOCATION) {
+            if(granted) startLocationTracking()
+            else toast("Para compartilhar localização com o app em segundo plano, habilite 'Permitir o tempo todo' nas configurações de localização do Família Segura.")
+        }
         if(granted && requestCode==REQ_CAMERA && pendingCamera) beginSession(true,prefs.getBoolean(DeviceSessionService.EXTRA_MIC,false))
         if(granted && requestCode==REQ_MIC && pendingMic) beginSession(prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA,false),true)
         pendingCamera=false; pendingMic=false; refresh()
