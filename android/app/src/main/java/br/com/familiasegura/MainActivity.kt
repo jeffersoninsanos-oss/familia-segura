@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
         root.addView(button("Sair da conta neste celular") {
             SecureStore.remove(this, "auth_access_token")
             SecureStore.remove(this, "auth_user_id")
-            toast("Sessão encerrada.")
+            toast("Sessão encerrada. O sinal do aparelho vinculado continua independente da conta.")
         })
         root.addView(section("Vincular este celular ao painel"))
         root.addView(label("Gere um código no painel do computador e digite-o aqui. Ele expira em 10 minutos e só pode ser usado uma vez."))
@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
         root.addView(label("Privacidade: a senha não é armazenada. A sessão e a credencial do dispositivo ficam protegidas pelo Android Keystore. O pareamento não ativa câmera, microfone ou localização remotamente."))
         setContentView(scroll)
         requestNotificationPermissionIfNeeded()
+        if (!secret("device_secret").isNullOrBlank()) DeviceHeartbeatWorker.schedule(this)
         refresh()
     }
 
@@ -145,6 +146,7 @@ class MainActivity : ComponentActivity() {
             if (deviceSecret.isBlank()) throw Exception("O servidor não retornou a credencial do aparelho.")
             save("device_secret",deviceSecret)
             save("device_link_id",row?.optString("device_link_id").orEmpty())
+            DeviceHeartbeatWorker.schedule(this)
             code.setText("")
             "Celular vinculado com sucesso ao painel."
         }
