@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, Check, ChevronRight, Download, Eye, FileCheck2, Fingerprint, Info, KeyRound, LockKeyhole, Mail, MapPin, Moon, QrCode, ShieldCheck, Smartphone, Sun, Trash2, Users, X } from "lucide-react";
 import { toast } from "sonner";
@@ -40,6 +40,24 @@ export function PairingScreen({ deviceId }: { deviceId: string }) {
   return <><Button variant="link" asChild className="back-link"><Link to="/dispositivos"><ArrowLeft/>Voltar aos dispositivos</Link></Button><PageHeading eyebrow="JUNTOS, DESDE O PRIMEIRO PASSO" title="Um vínculo de confiança" description={`Conheça o convite para ${device.name}. Nenhum vínculo real será criado.`} action={<Status kind="demo">Demonstração</Status>}/><ol className="stepper" aria-label="Etapas do vínculo">{["Convite", "Consentimento", "Próximos passos"].map((label,i) => <li key={label} className={step >= i + 1 ? "current" : ""}><span>{step > i + 1 ? <Check size={16}/> : i+1}</span>{label}</li>)}</ol><div className="pairing-content">{step === 1 ? <><div className="pairing-copy"><span className="feature-icon"><QrCode size={24}/></span><h2>Um convite, não uma conexão</h2><p>No futuro, as duas pessoas deverão confirmar o vínculo nos próprios aparelhos. Aqui você apenas conhece as etapas.</p><ul className="check-list"><li><Check/>Exatamente dois aparelhos por família</li><li><Check/>Confirmação explícita de cada pessoa</li><li><Check/>Permissões visíveis e revogáveis</li></ul><Button onClick={() => setStep(2)}>Continuar demonstração <ArrowRight/></Button></div><div className="demo-code"><div className="qr-illustration" aria-label="QR ilustrativo inválido e não escaneável"><QrCode size={124} strokeWidth={1}/><div><X size={30}/></div></div><Status kind="demo">QR ilustrativo · não escaneável</Status><p>Código fictício de demonstração</p><strong className="pairing-code">{DEMO_PAIRING_CODE}</strong><small>Não contém credenciais e não vincula aparelhos.</small></div></> : step === 2 ? <div className="consent-step"><ShieldCheck size={38}/><h2>Consentimento é uma escolha informada</h2><p>Na versão Android futura, cada pessoa verá as finalidades e poderá autorizar ou recusar cada permissão no próprio aparelho.</p><div className="notice"><Info size={18}/><p>Não há coleta nem concessão de acesso nesta etapa. O aceite abaixo serve somente para avançar no exemplo.</p></div><label className="consent-checkbox"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)}/><span>Entendi que esta é uma demonstração, não uma autorização real para acessar o aparelho.</span></label><div className="flex gap-3"><Button variant="outline" onClick={() => setStep(1)}><ArrowLeft/>Voltar</Button><Button disabled={!consent} onClick={() => setStep(3)}>Ver próximos passos <ArrowRight/></Button></div></div> : <div className="consent-step"><span className="empty-icon"><Check size={27}/></span><h2>Demonstração concluída</h2><p>{device.name} continua em <strong>Aguardando vínculo</strong>. Nenhum código foi validado, nenhuma permissão foi concedida e nenhum consentimento real foi registrado.</p><div className="next-steps"><h3>Para um vínculo real, ainda será necessário:</h3><p>Aplicativo Android nativo, contas protegidas, validação dos dois aparelhos e registro verificável de consentimento.</p></div><Button asChild><Link to="/dispositivos">Voltar aos dispositivos <ArrowRight/></Link></Button></div>}</div></>;
 }
 export function LoginScreen() {
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const accessToken = params.get("access_token");
+    const refreshToken = params.get("refresh_token");
+    if (accessToken && refreshToken) {
+      const expiresIn = Number(params.get("expires_in") || 3600);
+      sessionStorage.setItem("familia-segura-auth-session", JSON.stringify({
+        access_token: accessToken,
+        refresh_token: refreshToken,
+        token_type: params.get("token_type") || "bearer",
+        expires_in: expiresIn,
+        expires_at: Math.floor(Date.now() / 1000) + expiresIn,
+      }));
+      window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+      window.location.replace("/");
+    }
+  }, []);
+
   const [signup, setSignup] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -61,8 +79,12 @@ export function LoginScreen() {
     }
     setBusy(true);
     try {
-      const endpoint = signup ? "/auth/v1/signup" : "/auth/v1/token?grant_type=password";
-      const response = await fetch(`${url.endsWith("/") ? url.slice(0, -1) : url}${endpoint}`, {
+      const baseUrl = url.endsWith("/") ? url.slice(0, -1) : url;
+      const redirect = `${window.location.origin}/login`;
+      const endpoint = signup
+        ? `/auth/v1/signup?redirect_to=${encodeURIComponent(redirect)}`
+        : "/auth/v1/token?grant_type=password";
+      const response = await fetch(`${baseUrl}${endpoint}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", apikey: key },
         body: JSON.stringify(signup ? { email, password, data: { full_name: name } } : { email, password }),
