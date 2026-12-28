@@ -88,15 +88,29 @@ export async function createPairingInvite(): Promise<PairingInvite> {
   if (!invite?.pairing_code) throw new Error("O Supabase não retornou um código de pareamento.");
   return invite as PairingInvite;
 }
-export async function listFamilyDevices(): Promise<FamilyDevice[]> {
-  const family = await ensureFamilySpace();
-  const rows = await request(`/rest/v1/family_device_links_v2?select=id,device_label,platform,linked_at,last_seen_at,revoked_at&family_space_id=eq.${family.id}&order=linked_at.asc`);
-  return Array.isArray(rows) ? rows as FamilyDevice[] : [];
-}
+export type DeviceStatus = {
+  device_link_id: string;
+  battery_percent: number | null;
+  is_charging: boolean;
+  connection_type: "wifi" | "mobile" | "ethernet" | "none" | "unknown";
+  updated_at: string;
+};
 export type FamilyDevice = {
   id: string; device_label: string; platform: string;
   linked_at: string; last_seen_at: string | null; revoked_at: string | null;
+  status?: DeviceStatus | null;
 };
+export async function listFamilyDevices(): Promise<FamilyDevice[]> {
+  const family = await ensureFamilySpace();
+  const rows = await request(`/rest/v1/family_device_links_v2?select=id,device_label,platform,linked_at,last_seen_at,revoked_at&family_space_id=eq.${family.id}&order=linked_at.asc`);
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const ids = rows.map((d: FamilyDevice) => d.id);
+  const statusRows = await request(`/rest/v1/family_device_status_v2?select=device_link_id,battery_percent,is_charging,connection_type,updated_at&device_link_id=in.(${ids.join(",")})`);
+  const statusById = new Map<string, DeviceStatus>(
+    (Array.isArray(statusRows) ? statusRows : []).map((s: DeviceStatus) => [s.device_link_id, s])
+  );
+  return (rows as FamilyDevice[]).map(d => ({ ...d, status: statusById.get(d.id) ?? null }));
+}
 export async function revokeFamilyDevice(deviceLinkId: string): Promise<void> {
   await request("/rest/v1/rpc/revoke_family_device_v2", {
     method: "POST",
