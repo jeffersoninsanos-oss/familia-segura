@@ -17,6 +17,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [dark, setDark] = useState(false);
   const [familyName, setFamilyName] = useState("Minha família");
   useEffect(() => { document.documentElement.classList.toggle("dark", dark); }, [dark]);
+  useEffect(() => {
+    if (pathname === "/login") return;
+    const session = sessionStorage.getItem("familia-segura-auth-session");
+    if (!session) window.location.replace("/login");
+  }, [pathname]);
   const toggleTheme = () => setDark(v => !v);
   const value = { familyName, setFamilyName, dark, toggleTheme };
   if (pathname === "/login") return <DemoContext.Provider value={value}>{children}</DemoContext.Provider>;
