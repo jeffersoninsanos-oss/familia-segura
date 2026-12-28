@@ -58,7 +58,7 @@ export function MapScreen() {
       setLocations(points);
       setDevicesNow(linked);
       setError("");
-      if (!selectedDay && points.length) setSelectedDay(new Date(points[0].recorded_at).toLocaleDateString("en-CA"));
+      if (!selectedDay && points.length) setSelectedDay(dayKey(points[0].recorded_at));
     } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível consultar as localizações."); }
     finally { setBusy(false); }
   }
@@ -67,7 +67,7 @@ export function MapScreen() {
     const timer = window.setInterval(() => void load(), 30000);
     return () => window.clearInterval(timer);
   }, []);
-  const dayKey = (value: string) => new Date(value).toLocaleDateString("en-CA");
+  const dayKey = (value: string) => { const d = new Date(value); const y = d.getFullYear(); const m = String(d.getMonth() + 1).padStart(2, "0"); const day = String(d.getDate()).padStart(2, "0"); return `${y}-${m}-${day}`; };
   const days = Array.from(new Set(locations.map(p => dayKey(p.recorded_at)))).sort().reverse();
   const dayPoints = locations.filter(p => dayKey(p.recorded_at) === selectedDay).sort((a,b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
   const latestByDevice = devicesNow.filter(d => !d.revoked_at).map(d => ({
