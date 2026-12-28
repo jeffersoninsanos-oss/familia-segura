@@ -37,7 +37,7 @@ create or replace function public.device_status_heartbeat_v2(
 language plpgsql
 security definer
 set search_path = public, extensions
-as $
+as $$
 declare
   v_link_id uuid;
 begin
