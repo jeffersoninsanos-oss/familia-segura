@@ -148,7 +148,7 @@ class MainActivity : ComponentActivity() {
         if (deviceSecret.isNullOrBlank() || deviceId.isNullOrBlank()) { toast("Este celular ainda não foi vinculado."); return }
         runTask("Verificando vínculo…") {
             val result = rpc("device_pairing_heartbeat_v2",JSONObject().put("p_device_uuid",deviceId).put("p_device_secret",deviceSecret),null)
-            val ok = when(result) { is JSONArray -> result.optBoolean(0); is JSONObject -> result.optBoolean("device_pairing_heartbeat_v2"); is Boolean -> result; else -> result.toString().contains("true") }
+            val ok = when(result) { is JSONArray -> result.optBoolean(0); is JSONObject -> result.optBoolean("_scalar", result.optBoolean("device_pairing_heartbeat_v2")); is Boolean -> result; else -> result.toString().contains("true") }
             if (!ok) throw Exception("Vínculo não confirmado. Gere outro código no painel.")
             "Conexão confirmada com o painel."
         }
@@ -180,7 +180,7 @@ class MainActivity : ComponentActivity() {
             val message=try { val j=JSONObject(text); j.optString("message").ifBlank { j.optString("msg").ifBlank { j.optString("error_description").ifBlank { text } } } } catch(_:Exception) { text }
             throw Exception(message.ifBlank { "Erro HTTP $statusCode" })
         }
-        return if(text.trim().startsWith("[")) JSONObject().put("_array",JSONArray(text)) else JSONObject(text)
+        return when { text.trim().startsWith("[") -> JSONObject().put("_array",JSONArray(text)); text.trim() == "true" -> JSONObject().put("_scalar",true); text.trim() == "false" -> JSONObject().put("_scalar",false); else -> JSONObject(text) }
     }
     private fun rpc(name:String, body:JSONObject, access:String?): Any {
         val result=request("/rest/v1/rpc/"+name,body,access)
