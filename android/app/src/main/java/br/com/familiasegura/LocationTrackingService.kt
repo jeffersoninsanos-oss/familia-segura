@@ -34,7 +34,14 @@ class LocationTrackingService : Service(), LocationListener {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIFICATION_ID, notification())
+        setState("Iniciando serviço de localização…")
+        try {
+            startForeground(NOTIFICATION_ID, notification())
+        } catch (e: Exception) {
+            setState("Falha ao exibir notificação: ${e.message ?: "erro desconhecido"}")
+            stopSelf()
+            return
+        }
         manager = getSystemService(LOCATION_SERVICE) as LocationManager
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -50,17 +57,35 @@ class LocationTrackingService : Service(), LocationListener {
     private fun beginUpdates() {
         val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (!fine && !coarse) { stopSelf(); return }
+        if (!fine && !coarse) {
+            setState("Permissão de localização ausente. Autorize nas configurações do Android.")
+            stopSelf()
+            return
+        }
         try {
+            var providerActive = false
             if (manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 30_000L, 10f, this)
+                manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 15_000L, 5f, this)
+                providerActive = true
                 manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { onLocationChanged(it) }
             }
             if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 60_000L, 25f, this)
+                manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 30_000L, 15f, this)
+                providerActive = true
                 if (!manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let { onLocationChanged(it) }
             }
-        } catch (_: SecurityException) { stopSelf() }
+            if (providerActive) setState("Compartilhamento ativo. Aguardando posição do aparelho.")
+            else {
+                setState("Localização do Android está desligada. Ative GPS/Localização.")
+                stopSelf()
+            }
+        } catch (e: SecurityException) {
+            setState("Permissão de localização recusada: ${e.message ?: "sem detalhes"}")
+            stopSelf()
+        } catch (e: Exception) {
+            setState("Não foi possível iniciar o GPS: ${e.message ?: "erro desconhecido"}")
+            stopSelf()
+        }
     }
 
     override fun onLocationChanged(location: Location) {
@@ -77,6 +102,10 @@ class LocationTrackingService : Service(), LocationListener {
             while (queue.length() > 10000) queue.remove(0)
             queuePrefs.edit().putString("points", queue.toString()).apply()
         }
+        prefs.edit().putString("location_last_captured_at", point.optString("recorded_at"))
+            .putString("location_last_provider", point.optString("provider"))
+            .apply()
+        setState("Localização obtida. Enviando ao painel…")
         io.execute { syncQueuedPoints() }
     }
 
@@ -85,7 +114,10 @@ class LocationTrackingService : Service(), LocationListener {
         val deviceSecret = SecureStore.get(this, "device_secret") ?: return
         val apiKey = SecureStore.get(this, "supabase_publishable_key") ?: return
         val queue = try { JSONArray(queuePrefs.getString("points", "[]")) } catch (_: Exception) { JSONArray() }
-        if (queue.length() == 0) return
+        if (queue.length() == 0) {
+            if (prefs.getBoolean("location_tracking_enabled", false)) setState("Compartilhamento ativo. Aguardando nova posição.")
+            return
+        }
         val sent = mutableListOf<String>()
         for (i in 0 until queue.length()) {
             val point = queue.optJSONObject(i) ?: continue
@@ -112,9 +144,17 @@ class LocationTrackingService : Service(), LocationListener {
                 val code = conn.responseCode
                 val response = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
                 conn.disconnect()
-                if (code !in 200..299 || response.trim() !in listOf("true", "[true]")) break
+                if (code !in 200..299 || response.trim() !in listOf("true", "[true]")) {
+                    prefs.edit().putString("location_last_sync_error", "HTTP $code: ${response.take(300)}").apply()
+                    setState("GPS obtido, mas o servidor recusou o envio (HTTP $code).")
+                    break
+                }
                 sent.add(point.toString())
-            } catch (_: Exception) { break }
+            } catch (e: Exception) {
+                prefs.edit().putString("location_last_sync_error", e.message ?: "Falha de rede").apply()
+                setState("GPS obtido; aguardando internet para sincronizar.")
+                break
+            }
         }
         if (sent.isNotEmpty()) {
             synchronized(queuePrefs) {
@@ -126,12 +166,32 @@ class LocationTrackingService : Service(), LocationListener {
                 }
                 queuePrefs.edit().putString("points", remaining.toString()).apply()
             }
+            prefs.edit().putString("location_last_sent_at", java.time.Instant.now().toString())
+                .remove("location_last_sync_error").apply()
+            setState("Localização enviada ao painel com sucesso.")
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    private fun setState(message: String) {
+        prefs.edit().putString("location_service_status", message).apply()
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.notify(NOTIFICATION_ID, notification(message))
+        } catch (_: Exception) {}
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            prefs.edit().putBoolean("location_tracking_enabled", false)
+                .putString("location_service_status", "Compartilhamento interrompido pelo usuário.").apply()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_STICKY
+    }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
+        prefs.edit().putBoolean("location_tracking_enabled", false).apply()
         try { manager.removeUpdates(this) } catch (_: Exception) {}
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) { try { networkCallback?.let { connectivityManager.unregisterNetworkCallback(it) } } catch (_: Exception) {} }
         io.shutdown()
@@ -143,10 +203,10 @@ class LocationTrackingService : Service(), LocationListener {
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
-    private fun notification(): Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+    private fun notification(message: String = "Compartilhamento de localização ativo e visível"): Notification = NotificationCompat.Builder(this, CHANNEL_ID)
         .setSmallIcon(android.R.drawable.ic_menu_mylocation)
         .setContentTitle("Família Segura")
-        .setContentText("Compartilhamento de localização ativo e visível")
+        .setContentText(message.take(100))
         .setOngoing(true)
         .build()
 
