@@ -91,16 +91,27 @@ export function LoginScreen() {
     const accessToken = params.get("access_token");
     const refreshToken = params.get("refresh_token");
     if (accessToken && refreshToken) {
-      const expiresIn = Number(params.get("expires_in") || 3600);
-      sessionStorage.setItem("familia-segura-auth-session", JSON.stringify({
-        access_token: accessToken,
-        refresh_token: refreshToken,
-        token_type: params.get("token_type") || "bearer",
-        expires_in: expiresIn,
-        expires_at: Math.floor(Date.now() / 1000) + expiresIn,
-      }));
-      window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
-      window.location.replace("/");
+      const finishLogin = async () => {
+        try {
+          const base = String(import.meta.env.VITE_SUPABASE_URL || "").replace(/\/$/, "");
+          const key = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "");
+          const response = await fetch(`${base}/auth/v1/user`, { headers: { apikey: key, Authorization: `Bearer ${accessToken}` } });
+          if (!response.ok) throw new Error("Não foi possível validar a conta.");
+          const user = await response.json();
+          const expiresIn = Number(params.get("expires_in") || 3600);
+          sessionStorage.setItem("familia-segura-auth-session", JSON.stringify({
+            access_token: accessToken, refresh_token: refreshToken, user,
+            token_type: params.get("token_type") || "bearer",
+            expires_in: expiresIn, expires_at: Math.floor(Date.now() / 1000) + expiresIn,
+          }));
+          window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+          window.location.replace("/");
+        } catch {
+          sessionStorage.removeItem("familia-segura-auth-session");
+          window.location.replace("/login");
+        }
+      };
+      void finishLogin();
     }
   }, []);
 
