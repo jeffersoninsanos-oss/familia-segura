@@ -139,7 +139,7 @@ class MainActivity : ComponentActivity() {
                 .put("p_device_uuid",deviceId)
                 .put("p_device_label",(Build.MANUFACTURER + " " + Build.MODEL).take(80))
                 .put("p_platform","android")
-            val result = rpc("redeem_device_pairing_invite_v2",body,null)
+            val result = rpc("redeem_device_pairing_invite_v2",body,token)
             val row = if (result is JSONArray) result.optJSONObject(0) else result as? JSONObject
             val deviceSecret = row?.optString("device_secret").orEmpty()
             if (deviceSecret.isBlank()) throw Exception("O servidor não retornou a credencial do aparelho.")
