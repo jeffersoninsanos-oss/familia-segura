@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogHeader } from "@/components/ui/dialog";
 import { DEMO_PAIRING_CODE, devices, demoAlerts, plannedFeatures } from "@/lib/family-demo";
-import { createPairingInvite, listFamilyDevices, listFamilyLocations, revokeFamilyDevice, type FamilyDevice, type PairingInvite } from "@/lib/family-link-api";
+import { createPairingInvite, listFamilyDevices, listFamilyLocations, revokeFamilyDevice, requestDeviceMediaSession, listDeviceMediaSessions, endDeviceMediaSession, type DeviceMediaSession, type FamilyDevice, type PairingInvite } from "@/lib/family-link-api";
 import { useFamilyDemo } from "./app-shell";
 import { DemoMap } from "./demo-map";
 import { DeviceCard } from "./device-card";
@@ -18,13 +18,17 @@ export function DevicesScreen() {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [revoking, setRevoking] = useState("");
+  const [mediaSessions, setMediaSessions] = useState<Record<string, DeviceMediaSession[]>>({});
+  const [mediaBusy, setMediaBusy] = useState("");
   async function load() {
     setBusy(true); setError("");
-    try { setItems(await listFamilyDevices()); }
+    try { const linked = await listFamilyDevices(); setItems(linked); const results = await Promise.all(linked.filter(d => !d.revoked_at).map(async d => ({ id: d.id, sessions: await listDeviceMediaSessions(d.id).catch(() => []) }))); setMediaSessions(Object.fromEntries(results.map(x => [x.id, x.sessions]))); }
     catch (e) { setError(e instanceof Error ? e.message : "Não foi possível carregar os aparelhos."); }
     finally { setBusy(false); }
   }
   useEffect(() => { void load(); }, []);
+  async function requestMedia(id: string) { setMediaBusy(id); try { await requestDeviceMediaSession(id); toast.success("Solicitação enviada. Confirme no Samsung para autorizar câmera e microfone."); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível solicitar a transmissão."); } finally { setMediaBusy(""); } }
+  async function stopMedia(sessionId: string, deviceId: string) { setMediaBusy(deviceId); try { await endDeviceMediaSession(sessionId); toast.success("Solicitação de encerramento enviada."); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível encerrar a sessão."); } finally { setMediaBusy(""); } }
   async function revoke(id: string) {
     if (!window.confirm("Revogar o vínculo deste aparelho? Ele deixará de enviar sinais de conexão.")) return;
     setRevoking(id);
@@ -41,7 +45,7 @@ export function DevicesScreen() {
         return <article key={d.id} className="device-card"><div className="device-card-top"><span className="device-icon"><Smartphone size={26}/></span><Status kind={d.revoked_at ? "demo" : "safe"}>{d.revoked_at ? "Revogado" : "Vinculado"}</Status></div><h3>{d.device_label || "Android"}</h3><p>{(d.platform || "android").toUpperCase()} · Vinculado em {new Date(d.linked_at).toLocaleString("pt-BR")}</p><p>Último sinal: {d.last_seen_at ? new Date(d.last_seen_at).toLocaleString("pt-BR") : "Ainda não recebido"}</p><div className="detail-stats">
           <div><span>Bateria</span><strong>{status?.battery_percent != null ? `${status.battery_percent}%` : "—"}</strong><small>{status ? (status.is_charging ? "Carregando" : "Não carregando") : "Aguardando status"}</small></div>
           <div><span>Conexão</span><strong>{connection}</strong><small>{status ? `Atualizado ${new Date(status.updated_at).toLocaleString("pt-BR")}` : "Sem leitura recente"}</small></div>
-        </div>{!d.revoked_at && <Button variant="destructive" size="sm" onClick={() => void revoke(d.id)} disabled={revoking === d.id}>{revoking === d.id ? "Revogando…" : "Revogar vínculo"}</Button>}</article>;
+        </div>{!d.revoked_at && <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" onClick={() => void requestMedia(d.id)} disabled={mediaBusy === d.id || (mediaSessions[d.id] || []).some(s => ["pending","approved","active"].includes(s.status))}>{mediaBusy === d.id ? "Enviando…" : "Solicitar câmera + microfone"}</Button><Button variant="destructive" size="sm" onClick={() => void revoke(d.id)} disabled={revoking === d.id}>{revoking === d.id ? "Revogando…" : "Revogar vínculo"}</Button></div>}{(mediaSessions[d.id] || []).slice(0,1).map(s => <div key={s.session_id} className="mt-3 rounded-lg border p-3 text-sm"><strong>Sessão de câmera + microfone</strong><p className="mt-1">Estado: {({pending:"Aguardando confirmação no Samsung",approved:"Autorizada — preparando conexão",active:"Transmissão ativa",rejected:"Recusada no Samsung",ended:"Encerrada",expired:"Solicitação expirada"} as Record<string,string>)[s.status] || s.status}</p>{["pending","approved","active"].includes(s.status) && <Button className="mt-2" size="sm" variant="outline" onClick={() => void stopMedia(s.session_id,d.id)} disabled={mediaBusy === d.id}>Encerrar solicitação</Button>}</div>)}</article>;
       })}</div>}
     <section className="plain-section"><SectionHeading title="Status do aparelho" subtitle="Bateria e conexão são atualizadas periodicamente pelo Android quando há internet. O intervalo do sistema pode variar."/><p className="helper">A localização, câmera e microfone não são ativados por esta tela. Cada recurso sensível exige autorização própria no aparelho.</p></section></>;
 }
