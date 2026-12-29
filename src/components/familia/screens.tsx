@@ -181,7 +181,7 @@ export function PairingScreen({ deviceId }: { deviceId: string }) {
       <Button onClick={generateInvite} disabled={busy}>{busy ? "Gerando convite..." : invite ? "Gerar novo código" : "Gerar código de pareamento"} <ArrowRight/></Button>
       {error && <div className="login-feedback" role="alert"><Info size={20}/><p>{error}</p></div>}
     </div><div className="demo-code">{invite ? <><Status kind="safe">Convite real criado</Status><strong className="pairing-code">{invite.pairing_code}</strong><Button variant="outline" onClick={copyCode}>{copied ? <Check/> : <QrCode/>}{copied ? "Código copiado" : "Copiar código"}</Button><p>Válido até: {expiry}</p><small>Compartilhe somente com a pessoa que está com o aparelho. O código será consumido no primeiro resgate.</small></> : <><div className="qr-illustration" aria-label="Convite ainda não gerado"><QrCode size={124} strokeWidth={1}/></div><Status kind="demo">Aguardando geração</Status><p>Nenhum código ativo nesta tela.</p><small>Gere o convite quando estiver pronto para parear o Android.</small></>}</div></div>
-    <div className="notice mt-5"><Info size={19}/><p>Esta etapa registra apenas o vínculo do dispositivo. A transmissão de câmera, áudio, GPS e comandos remotos ainda não está implementada e exigirá permissões e testes próprios.</p></div>
+    <div className="notice mt-5"><Info size={19}/><p>Esta etapa registra apenas o vínculo do dispositivo. O compartilhamento de localização já possui fluxo próprio. A solicitação e o aceite de câmera/microfone estão implementados, mas a transmissão de vídeo e áudio até o painel ainda está em desenvolvimento e exige testes próprios.</p></div>
   </>;
 }
 export function LoginScreen() {
