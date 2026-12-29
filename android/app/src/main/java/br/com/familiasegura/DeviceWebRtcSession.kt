@@ -126,6 +126,12 @@ class DeviceWebRtcSession(
         }, offer)
     }
 
+    fun setSendingEnabled(enabled: Boolean) {
+        if (closed.get()) return
+        videoTrack.setEnabled(enabled)
+        audioTrack.setEnabled(enabled)
+    }
+
     fun addIce(payload: JSONObject) {
         if (closed.get()) return
         val mid = payload.optString("sdpMid").takeIf { it.isNotBlank() }
