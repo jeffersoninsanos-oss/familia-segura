@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONArray
@@ -52,6 +53,7 @@ class DeviceSessionService : LifecycleService() {
     private var micEnabled = false
     private var mediaSessionId: String? = null
     private var webRtc: DeviceWebRtcSession? = null
+    private var sessionWakeLock: PowerManager.WakeLock? = null
     private val signalHandler = Handler(Looper.getMainLooper())
     @Volatile private var signalPollBusy = false
     private var lastSignalId = 0L
@@ -181,6 +183,13 @@ class DeviceSessionService : LifecycleService() {
             !hasPermission(Manifest.permission.CAMERA) || !hasPermission(Manifest.permission.RECORD_AUDIO)) {
             stopSelf(); return
         }
+        // Keep the foreground session's CPU/network polling alive while the screen is off.
+        // This lock is held only after explicit approval and released on stop/destroy.
+        if (sessionWakeLock?.isHeld != true) {
+            val powerManager = getSystemService(PowerManager::class.java)
+            sessionWakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FamiliaSegura:MediaSession")
+                .also { it.setReferenceCounted(false); it.acquire() }
+        }
         signalHandler.removeCallbacks(signalPoll)
         signalHandler.post(signalPoll)
         updateNotification()
@@ -217,9 +226,11 @@ class DeviceSessionService : LifecycleService() {
                                     getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("media_status", state).apply()
                                     updateNotification()
                                 }
-                                webRtc?.acceptOffer(payload.optString("sdp"))
                                 setMediaState(sessionId, deviceId, deviceSecret, apiKey, "active")
                             }
+                            // A fresh offer with iceRestart=true reuses the approved media session.
+                            // It renegotiates ICE after Wi-Fi/mobile network changes without asking again.
+                            webRtc?.acceptOffer(payload.optString("sdp"))
                         }
                         "ice" -> webRtc?.addIce(payload)
                         "hangup" -> stopRemoteMedia()
@@ -272,6 +283,7 @@ class DeviceSessionService : LifecycleService() {
     private fun stopRemoteMedia() {
         signalHandler.removeCallbacks(signalPoll)
         webRtc?.close(); webRtc = null
+        releaseSessionWakeLock()
         val sessionId = mediaSessionId
         mediaSessionId = null
         if (sessionId != null) {
@@ -287,6 +299,11 @@ class DeviceSessionService : LifecycleService() {
         }
         cameraEnabled = false; micEnabled = false; saveState()
         stopSelf()
+    }
+
+    private fun releaseSessionWakeLock() {
+        try { if (sessionWakeLock?.isHeld == true) sessionWakeLock?.release() } catch (_: Exception) { }
+        sessionWakeLock = null
     }
 
     private fun stopIfIdle() {
@@ -334,6 +351,7 @@ class DeviceSessionService : LifecycleService() {
     override fun onDestroy() {
         signalHandler.removeCallbacks(signalPoll)
         webRtc?.close(); webRtc = null
+        releaseSessionWakeLock()
         recording = false
         try { recorder?.stop() } catch (_: Exception) { }
         cameraProvider?.unbindAll()
