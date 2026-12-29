@@ -11,12 +11,14 @@ Módulo nativo para Android 10 (API 29) ou superior. Aparelho de teste inicial: 
 - O aparelho pode aceitar ou recusar a solicitação.
 - Controles locais para ativar/desativar câmera e microfone, além de notificação persistente com ação para parar tudo.
 - Infraestrutura de backend para armazenar sinais de negociação WebRTC (SDP/ICE) e endpoint de credenciais ICE no servidor.
+- Implementação inicial de publicação WebRTC nativa no Android após aceite e permissões, com câmera/microfone e sinalização autenticada via Supabase.
+- Painel web com receptor WebRTC e gravação local opcional no computador, iniciada e encerrada manualmente.
 
 ## Limite atual — transmissão remota
 
-**O painel ainda não recebe vídeo nem áudio do Android.** A aprovação no Samsung registra o consentimento, mas não inicia uma conexão WebRTC completa. O serviço Android atual não publica faixas de mídia e o painel ainda não consome uma faixa remota. As credenciais STUN/TURN e as funções de sinalização são preparação de infraestrutura, não prova de transmissão.
+**A transmissão WebRTC foi implementada no código, mas ainda não está validada em aparelho físico.** A negociação usa as funções de sinalização do Supabase e as credenciais ICE são entregues ao Android pela oferta, sem embutir a chave Metered no APK. A conexão pode falhar por incompatibilidade do aparelho, rede, permissões, configuração de servidor ou detalhes de integração. Não declare o recurso operacional até testar Samsung ↔ navegador em Wi-Fi e dados móveis.
 
-A câmera e o microfone locais não devem ser tratados como transmissão remota. Não há gravação nesta versão. Não existe captura oculta nem contorno das permissões ou indicadores do Android.
+A câmera e o microfone locais não devem ser tratados como transmissão remota. A gravação é opcional no painel web: só começa quando o responsável clica no botão, exibe indicador de gravação e gera um arquivo WebM no computador ao parar. Não há gravação automática nem gravação no Android. Não existe captura oculta nem contorno das permissões ou indicadores do Android.
 
 ## Segurança e consentimento
 
