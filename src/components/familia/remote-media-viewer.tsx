@@ -71,6 +71,11 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
               if (signal.sender !== "device") continue;
               if (signal.signal_type === "answer" && typeof signal.payload.sdp === "string" && pc.signalingState !== "stable") {
                 await pc.setRemoteDescription({ type: "answer", sdp: signal.payload.sdp });
+                for (const candidate of pendingRemoteIceRef.current.splice(0)) {
+                  try { await pc.addIceCandidate(candidate); } catch (e) {
+                    setError(e instanceof Error ? e.message : "Falha ao aplicar candidato ICE recebido.");
+                  }
+                }
                 setStatus("Resposta recebida. Negociando mídia…");
               } else if (signal.signal_type === "ice") {
                 if (!pc.remoteDescription) pendingRemoteIceRef.current.push(signal.payload as RTCIceCandidateInit);
