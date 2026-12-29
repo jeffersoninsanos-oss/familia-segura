@@ -79,7 +79,7 @@ class DeviceWebRtcSession(
             override fun onSelectedCandidatePairChanged(event: CandidatePairChangeEvent) {}
         }) ?: throw IllegalStateException("Não foi possível criar a conexão WebRTC.")
 
-        val enumerator = Camera2Enumerator(app)
+        val enumerator: CameraEnumerator = if (Camera2Enumerator.isSupported(app)) Camera2Enumerator(app) else Camera1Enumerator(false)
         val cameraName = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
             ?: enumerator.deviceNames.firstOrNull()
             ?: throw IllegalStateException("Nenhuma câmera disponível.")
