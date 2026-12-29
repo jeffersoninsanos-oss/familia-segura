@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("device_session_state", MODE_PRIVATE) }
     private lateinit var status: TextView
+    private lateinit var mediaPollStatus: TextView
     private lateinit var cameraButton: Button
     private lateinit var micButton: Button
     private lateinit var locationButton: Button
@@ -107,6 +108,8 @@ class MainActivity : ComponentActivity() {
         micButton = button("Ativar microfone") { toggleMic() }; root.addView(micButton)
         root.addView(button("Parar todas as sessões") { sendServiceAction(DeviceSessionService.ACTION_STOP_ALL) })
         status = label(""); root.addView(status)
+        mediaPollStatus = label("Solicitações remotas: aguardando primeira consulta.")
+        root.addView(mediaPollStatus)
         root.addView(label("Privacidade: a senha não é armazenada. A sessão e a credencial do dispositivo ficam protegidas pelo Android Keystore. O pareamento não ativa câmera, microfone ou localização remotamente."))
         setContentView(scroll)
         requestNotificationPermissionIfNeeded()
@@ -226,29 +229,49 @@ class MainActivity : ComponentActivity() {
                 val rows = result as? JSONArray
                 val row = rows?.optJSONObject(0)
                 val sessionId = row?.optString("session_id").orEmpty()
-                if (sessionId.isNotBlank()) runOnUiThread {
-                    if (!isFinishing && !isDestroyed && !mediaPromptOpen &&
+                val checkedAt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+                runOnUiThread {
+                    if (::mediaPollStatus.isInitialized) {
+                        mediaPollStatus.text = if (sessionId.isBlank()) {
+                            "Solicitações remotas: consulta OK às $checkedAt; nenhuma solicitação pendente encontrada."
+                        } else {
+                            "Solicitações remotas: consulta OK às $checkedAt; solicitação pendente encontrada."
+                        }
+                    }
+                    if (sessionId.isNotBlank() && !isFinishing && !isDestroyed && !mediaPromptOpen &&
                         prefs.getString("last_media_prompt_session", null) != sessionId) {
-                        prefs.edit().putString("last_media_prompt_session", sessionId).apply()
                         showMediaConsentDialog(sessionId)
                     }
                 }
             } catch (e: Exception) {
-                runOnUiThread { if (::status.isInitialized) status.text = "Verificação de solicitações: ${e.message ?: "sem conexão"}" }
+                val checkedAt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+                val detail = e.message ?: "sem conexão"
+                runOnUiThread {
+                    if (::mediaPollStatus.isInitialized) mediaPollStatus.text = "Solicitações remotas: falha às $checkedAt — $detail"
+                }
             } finally { mediaPollBusy = false }
         }
     }
 
     private fun showMediaConsentDialog(sessionId: String) {
+        if (mediaPromptOpen || isFinishing || isDestroyed) return
         mediaPromptOpen = true
-        AlertDialog.Builder(this)
-            .setTitle("Solicitação de câmera e microfone")
-            .setMessage("O responsável solicitou uma sessão de áudio e vídeo. Se aceitar, o aplicativo solicitará as permissões necessárias e mostrará um indicador visível. Você pode recusar ou encerrar a sessão neste celular.")
-            .setCancelable(false)
-            .setPositiveButton("Aceitar") { _, _ -> respondMediaRequest(sessionId, true) }
-            .setNegativeButton("Recusar") { _, _ -> respondMediaRequest(sessionId, false) }
-            .setOnDismissListener { mediaPromptOpen = false }
-            .show()
+        try {
+            val dialog = AlertDialog.Builder(this)
+                .setTitle("Solicitação de câmera e microfone")
+                .setMessage("O responsável solicitou uma sessão de áudio e vídeo. Se aceitar, o aplicativo solicitará as permissões necessárias e mostrará um indicador visível. Você pode recusar ou encerrar a sessão neste celular.")
+                .setCancelable(false)
+                .setPositiveButton("Aceitar") { _, _ -> respondMediaRequest(sessionId, true) }
+                .setNegativeButton("Recusar") { _, _ -> respondMediaRequest(sessionId, false) }
+                .setOnDismissListener { mediaPromptOpen = false }
+                .create()
+            dialog.show()
+            prefs.edit().putString("last_media_prompt_session", sessionId).apply()
+            if (::mediaPollStatus.isInitialized) mediaPollStatus.text = "Solicitações remotas: autorização exibida no celular. Aguardando sua escolha."
+        } catch (e: Exception) {
+            mediaPromptOpen = false
+            if (::mediaPollStatus.isInitialized) mediaPollStatus.text = "Solicitações remotas: solicitação encontrada, mas não foi possível abrir a autorização: ${e.message ?: "erro de tela"}"
+        }
     }
 
     private fun respondMediaRequest(sessionId: String, approved: Boolean) {
