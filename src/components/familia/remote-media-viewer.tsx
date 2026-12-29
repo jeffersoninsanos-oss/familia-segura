@@ -151,7 +151,7 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
       <span className="text-xs text-muted-foreground">{connected ? "Conectado" : status}</span>
     </div>
     <video ref={videoRef} autoPlay playsInline controls className="w-full rounded-md bg-black" style={{ minHeight: 180, maxHeight: 420 }} />
-    {paused && <p className="mt-2 text-sm">Transmissão pausada. A sessão permanece visível no Samsung até ser encerrada.</p>}
+    {paused && <p className="mt-2 text-sm">Envio de áudio/vídeo pausado. A câmera e o microfone continuam autorizados no Android; use “Parar tudo” no Samsung para desligar os sensores.</p>}
     {recording && <p className="mt-2 text-sm font-medium text-destructive">● GRAVANDO áudio e vídeo — clique em parar para salvar o arquivo.</p>}
     {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
     <div className="mt-2 flex flex-wrap gap-2">
