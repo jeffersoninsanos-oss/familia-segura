@@ -206,6 +206,10 @@ class DeviceSessionService : LifecycleService() {
                     val payload = row.optJSONObject("payload") ?: continue
                     when (row.optString("signal_type")) {
                         "offer" -> {
+                            when (payload.optString("command")) {
+                                "pause" -> { webRtc?.setSendingEnabled(false); getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("media_status", "Transmissão pausada pelo painel.").apply(); updateNotification(); continue }
+                                "resume" -> { webRtc?.setSendingEnabled(true); getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("media_status", "Transmissão retomada.").apply(); updateNotification(); continue }
+                            }
                             val ice = payload.optJSONArray("iceServers") ?: JSONArray()
                             if (webRtc == null) {
                                 webRtc = DeviceWebRtcSession(this, ice, { type, data -> sendDeviceSignal(sessionId, type, data) }) { state ->
