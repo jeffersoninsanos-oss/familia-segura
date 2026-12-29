@@ -6,9 +6,9 @@ export const devices = [
 ] as const;
 export const plannedFeatures = [
   { id: "gps", title: "Localização GPS", description: "Com consentimento e indicador visível no aparelho.", icon: "location", permission: "Localização precisa; acesso em segundo plano apenas se necessário e autorizado.", status: "Implementado" },
-  { id: "history", title: "Histórico de localização", description: "Retenção mínima, com opção de apagar o histórico.", icon: "history", permission: "Depende da autorização de localização. Nenhum histórico é coletado agora.", status: "Implementado" },
+  { id: "history", title: "Histórico de localização", description: "Consulta dos pontos enviados pelo aparelho, organizados por dia.", icon: "history", permission: "Usa os pontos de localização que o responsável autorizou compartilhar.", status: "Implementado" },
   { id: "fences", title: "Áreas de segurança", description: "Geocercas para lugares combinados pela família.", icon: "fence", permission: "Localização em segundo plano, quando permitido pelo Android.", status: "Planejado" },
-  { id: "battery", title: "Bateria e conexão", description: "Status compartilhado somente após o vínculo.", icon: "battery", permission: "Leitura de status do sistema no futuro aplicativo Android.", status: "Implementado" },
+  { id: "battery", title: "Bateria e conexão", description: "Status compartilhado somente após o vínculo.", icon: "battery", permission: "Leitura do nível de bateria, estado de carga e tipo de conexão do Android vinculado.", status: "Implementado" },
   { id: "screen", title: "Tempo de tela", description: "Relatórios para uma rotina digital equilibrada.", icon: "screen", permission: "Acesso ao uso, autorizado manualmente nas configurações do Android.", status: "Planejado" },
   { id: "apps", title: "Aplicativos e limites", description: "Lista e limites quando permitidos pelo Android.", icon: "apps", permission: "Sujeito às APIs, à versão e às políticas do Android. Não usa acesso a mensagens.", status: "Planejado" },
   { id: "notifications", title: "Notificações", description: "Avisos transparentes sobre eventos autorizados.", icon: "bell", permission: "Permissão de notificações quando exigida pela versão do Android.", status: "Parcial" },
