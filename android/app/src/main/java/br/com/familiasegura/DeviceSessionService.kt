@@ -308,10 +308,11 @@ class DeviceSessionService : LifecycleService() {
         val stopIntent = Intent(this, DeviceSessionService::class.java).setAction(ACTION_STOP_ALL)
         val stopPending = PendingIntent.getService(this, 4102, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val active = if (mediaSessionId != null) "Câmera e microfone via WebRTC" else listOfNotNull(if (cameraEnabled) "Câmera" else null, if (micEnabled) "Microfone" else null).joinToString(" e ")
+        val mediaStatus = getSharedPreferences(PREFS, MODE_PRIVATE).getString("media_status", "Sessão autorizada e visível.") ?: "Sessão autorizada e visível."
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("Família Segura — sessão ativa")
-            .setContentText(if (active.isBlank()) "Encerrando sessão" else "$active em uso. A sessão está visível.")
+            .setContentText(if (mediaSessionId != null) mediaStatus else if (active.isBlank()) "Encerrando sessão" else "$active em uso. A sessão está visível.")
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
