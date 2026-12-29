@@ -60,16 +60,31 @@ export const Route = createFileRoute("/api/turn-credentials")({
             return json({ error: "Não foi possível obter os servidores de conexão." }, 502);
           }
 
-          const payload = (await meteredResponse.json()) as {
-            iceServers?: unknown;
-          };
+          const payload = await meteredResponse.json();
+          // Metered's Get TURN Credential endpoint returns the ICE server
+          // array directly (not an object containing an iceServers property).
+          // Accept both formats to remain compatible with either response.
+          const iceServers = Array.isArray(payload)
+            ? payload
+            : (payload as { iceServers?: unknown } | null)?.iceServers;
 
-          if (!Array.isArray(payload.iceServers) || payload.iceServers.length === 0) {
+          if (
+            !Array.isArray(iceServers) ||
+            iceServers.length === 0 ||
+            !iceServers.every(
+              (server) =>
+                server &&
+                typeof server === "object" &&
+                ("urls" in server) &&
+                (typeof server.urls === "string" ||
+                  (Array.isArray(server.urls) && server.urls.length > 0)),
+            )
+          ) {
             console.error("Metered retornou uma lista ICE vazia ou inválida.");
             return json({ error: "A configuração de conexão retornada é inválida." }, 502);
           }
 
-          return json({ iceServers: payload.iceServers });
+          return json({ iceServers });
         } catch (error) {
           console.error("Falha ao buscar ICE servers do Metered:", error);
           return json({ error: "Falha ao preparar a conexão segura." }, 502);
