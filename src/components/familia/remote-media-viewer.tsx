@@ -115,7 +115,12 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
             for (const signal of signals) {
               lastSignalRef.current = Math.max(lastSignalRef.current, signal.signal_id);
               if (signal.sender !== "device") continue;
-              if (signal.signal_type === "answer" && typeof signal.payload.sdp === "string" && pc.signalingState !== "stable") {
+              if (signal.signal_type === "answer" && signal.payload.event === "camera-state") {
+                const front = signal.payload.front === true;
+                setCameraSide(front ? "front" : "back");
+                setSwitchingCamera(false);
+                setStatus(front ? "Câmera frontal ativa." : "Câmera traseira ativa.");
+              } else if (signal.signal_type === "answer" && typeof signal.payload.sdp === "string" && pc.signalingState !== "stable") {
                 await pc.setRemoteDescription({ type: "answer", sdp: signal.payload.sdp });
                 for (const candidate of pendingRemoteIceRef.current.splice(0)) {
                   try { await pc.addIceCandidate(candidate); } catch (e) {
