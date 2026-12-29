@@ -175,3 +175,36 @@ export async function endDeviceMediaSession(sessionId: string): Promise<void> {
     method: "POST", body: JSON.stringify({ p_session_id: sessionId }),
   });
 }
+
+export type TurnIceServer = {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+};
+
+export async function getTurnIceServers(): Promise<TurnIceServer[]> {
+  let session = readSession();
+  if (session.expires_at && session.expires_at <= Math.floor(Date.now() / 1000) + 30) {
+    session = await refreshSession();
+  }
+
+  const response = await fetch("/api/turn-credentials", {
+    method: "GET",
+    headers: { Authorization: `Bearer ${session.access_token}` },
+    cache: "no-store",
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || "Não foi possível preparar os servidores de conexão.");
+  }
+  if (!Array.isArray(data.iceServers) || data.iceServers.length === 0) {
+    throw new Error("O serviço de conexão não retornou servidores ICE.");
+  }
+  const servers = data.iceServers as TurnIceServer[];
+  const hasTurn = servers.some((server) =>
+    (Array.isArray(server.urls) ? server.urls : [server.urls])
+      .some((url) => typeof url === "string" && url.startsWith("turn")),
+  );
+  if (!hasTurn) throw new Error("O Metered não retornou um servidor TURN disponível.");
+  return servers;
+}
