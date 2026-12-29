@@ -34,6 +34,8 @@ class LocationTrackingService : Service(), LocationListener {
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        // Mantém a opção ativa para que o Android possa recriar o serviço após troca de rede/processo.
+        prefs.edit().putBoolean("location_tracking_enabled", true).apply()
         setState("Iniciando serviço de localização…")
         try {
             startForeground(NOTIFICATION_ID, notification())
@@ -58,6 +60,7 @@ class LocationTrackingService : Service(), LocationListener {
         val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (!fine && !coarse) {
+            prefs.edit().putBoolean("location_tracking_enabled", false).apply()
             setState("Permissão de localização ausente. Autorize nas configurações do Android.")
             stopSelf()
             return
@@ -76,13 +79,16 @@ class LocationTrackingService : Service(), LocationListener {
             }
             if (providerActive) setState("Compartilhamento ativo. Aguardando posição do aparelho.")
             else {
+                prefs.edit().putBoolean("location_tracking_enabled", false).apply()
                 setState("Localização do Android está desligada. Ative GPS/Localização.")
                 stopSelf()
             }
         } catch (e: SecurityException) {
+            prefs.edit().putBoolean("location_tracking_enabled", false).apply()
             setState("Permissão de localização recusada: ${e.message ?: "sem detalhes"}")
             stopSelf()
         } catch (e: Exception) {
+            prefs.edit().putBoolean("location_tracking_enabled", false).apply()
             setState("Não foi possível iniciar o GPS: ${e.message ?: "erro desconhecido"}")
             stopSelf()
         }
@@ -191,7 +197,7 @@ class LocationTrackingService : Service(), LocationListener {
     }
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() {
-        prefs.edit().putBoolean("location_tracking_enabled", false).apply()
+        // Não apagar a preferência: o Android pode recriar o serviço após perda de rede/processo.
         try { manager.removeUpdates(this) } catch (_: Exception) {}
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) { try { networkCallback?.let { connectivityManager.unregisterNetworkCallback(it) } } catch (_: Exception) {} }
         io.shutdown()
