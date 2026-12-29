@@ -8,7 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import androidx.appcompat.app.AlertDialog
+import android.app.AlertDialog
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -203,7 +203,7 @@ class MainActivity : ComponentActivity() {
             val message=try { val j=JSONObject(text); j.optString("message").ifBlank { j.optString("msg").ifBlank { j.optString("error_description").ifBlank { text } } } } catch(_:Exception) { text }
             throw Exception(message.ifBlank { "Erro HTTP $statusCode" })
         }
-        return when { text.trim().startsWith("[") -> JSONObject().put("_array",JSONArray(text)); text.trim() == "true" -> JSONObject().put("_scalar",true); text.trim() == "false" -> JSONObject().put("_scalar",false); else -> JSONObject(text) }
+        return when { text.trim().startsWith("[") -> JSONObject().put("_array",JSONArray(text)); text.trim() == "true" -> JSONObject().put("_scalar",true); text.trim() == "false" -> JSONObject().put("_scalar",false); text.trim().startsWith("\\\"") -> JSONObject().put("_scalar_text",org.json.JSONTokener(text).nextValue()); else -> JSONObject(text) }
     }
     private fun rpc(name:String, body:JSONObject, access:String?): Any {
         val result=request("/rest/v1/rpc/"+name,body,access)
@@ -256,7 +256,7 @@ class MainActivity : ComponentActivity() {
             val result = rpc("respond_device_media_session_v2",
                 JSONObject().put("p_session_id", sessionId).put("p_device_uuid", deviceId)
                     .put("p_device_secret", deviceSecret).put("p_approved", approved), null)
-            val state = (result as? JSONObject)?.optString("respond_device_media_session_v2").orEmpty()
+            val state = (result as? JSONObject)?.optString("_scalar_text").orEmpty()
             if (approved) {
                 // O aceite autoriza a etapa de mídia futura, mas não inicia captura nesta versão.
                 "Solicitação aceita no celular. A transmissão ainda não está habilitada nesta versão."
