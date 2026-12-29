@@ -19,6 +19,8 @@ class DeviceWebRtcSession(
     private val app = context.applicationContext
     private val egl = EglBase.create()
     private val closed = AtomicBoolean(false)
+    private var remoteDescriptionSet = false
+    private val pendingIce = mutableListOf<IceCandidate>()
     private val factory: PeerConnectionFactory
     private val peer: PeerConnection
     private val capturer: CameraVideoCapturer
@@ -100,6 +102,8 @@ class DeviceWebRtcSession(
         peer.setRemoteDescription(object : SdpObserver {
             override fun onCreateSuccess(desc: SessionDescription?) {}
             override fun onSetSuccess() {
+                remoteDescriptionSet = true
+                synchronized(pendingIce) { pendingIce.forEach { peer.addIceCandidate(it) }; pendingIce.clear() }
                 peer.createAnswer(object : SdpObserver {
                     override fun onCreateSuccess(answer: SessionDescription?) {
                         if (answer == null || closed.get()) return
@@ -127,7 +131,10 @@ class DeviceWebRtcSession(
         val mid = payload.optString("sdpMid").takeIf { it.isNotBlank() }
         val line = payload.optInt("sdpMLineIndex", 0)
         val candidate = payload.optString("candidate")
-        if (candidate.isNotBlank()) peer.addIceCandidate(IceCandidate(mid, line, candidate))
+        if (candidate.isNotBlank()) {
+            val item = IceCandidate(mid, line, candidate)
+            if (remoteDescriptionSet) peer.addIceCandidate(item) else synchronized(pendingIce) { pendingIce.add(item) }
+        }
     }
 
     fun close() {
