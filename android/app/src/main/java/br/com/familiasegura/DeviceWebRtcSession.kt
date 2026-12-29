@@ -62,8 +62,14 @@ class DeviceWebRtcSession(
         peer = factory.createPeerConnection(config, object : PeerConnection.Observer {
             override fun onSignalingChange(state: PeerConnection.SignalingState) {}
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
-                onState("ICE: $state")
-                if (state == PeerConnection.IceConnectionState.FAILED || state == PeerConnection.IceConnectionState.CLOSED) close()
+                onState(
+                    if (state == PeerConnection.IceConnectionState.FAILED)
+                        "Conexão perdida; aguardando reconexão automática."
+                    else "ICE: $state"
+                )
+                // Do not dispose the capturer/peer on FAILED. The panel can send an
+                // ICE-restart offer over the same approved session when internet returns.
+                if (state == PeerConnection.IceConnectionState.CLOSED) close()
             }
             override fun onIceConnectionReceivingChange(receiving: Boolean) {}
             override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
