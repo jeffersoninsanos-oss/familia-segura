@@ -5,13 +5,13 @@ export const devices = [
   { id: "segundo-aparelho", name: "Segundo aparelho", subtitle: "Ainda não identificado", system: "Android · versão não informada", status: "Aguardando vínculo", location: null, battery: null, connected: false },
 ] as const;
 export const plannedFeatures = [
-  { id: "gps", title: "Localização GPS", description: "Com consentimento e indicador visível no aparelho.", icon: "location", permission: "Localização precisa; acesso em segundo plano apenas se necessário e autorizado.", status: "Planejado" },
-  { id: "history", title: "Histórico de localização", description: "Retenção mínima, com opção de apagar o histórico.", icon: "history", permission: "Depende da autorização de localização. Nenhum histórico é coletado agora.", status: "Planejado" },
+  { id: "gps", title: "Localização GPS", description: "Com consentimento e indicador visível no aparelho.", icon: "location", permission: "Localização precisa; acesso em segundo plano apenas se necessário e autorizado.", status: "Implementado" },
+  { id: "history", title: "Histórico de localização", description: "Retenção mínima, com opção de apagar o histórico.", icon: "history", permission: "Depende da autorização de localização. Nenhum histórico é coletado agora.", status: "Implementado" },
   { id: "fences", title: "Áreas de segurança", description: "Geocercas para lugares combinados pela família.", icon: "fence", permission: "Localização em segundo plano, quando permitido pelo Android.", status: "Planejado" },
-  { id: "battery", title: "Bateria e conexão", description: "Status compartilhado somente após o vínculo.", icon: "battery", permission: "Leitura de status do sistema no futuro aplicativo Android.", status: "Planejado" },
+  { id: "battery", title: "Bateria e conexão", description: "Status compartilhado somente após o vínculo.", icon: "battery", permission: "Leitura de status do sistema no futuro aplicativo Android.", status: "Implementado" },
   { id: "screen", title: "Tempo de tela", description: "Relatórios para uma rotina digital equilibrada.", icon: "screen", permission: "Acesso ao uso, autorizado manualmente nas configurações do Android.", status: "Planejado" },
   { id: "apps", title: "Aplicativos e limites", description: "Lista e limites quando permitidos pelo Android.", icon: "apps", permission: "Sujeito às APIs, à versão e às políticas do Android. Não usa acesso a mensagens.", status: "Planejado" },
-  { id: "notifications", title: "Notificações", description: "Avisos transparentes sobre eventos autorizados.", icon: "bell", permission: "Permissão de notificações quando exigida pela versão do Android.", status: "Planejado" },
+  { id: "notifications", title: "Notificações", description: "Avisos transparentes sobre eventos autorizados.", icon: "bell", permission: "Permissão de notificações quando exigida pela versão do Android.", status: "Parcial" },
 ] as const;
 export const demoAlerts = [
   { id: "area", title: "Entrada em uma área de segurança", description: "Exemplo de aviso ao chegar em um local combinado.", icon: "location" },
