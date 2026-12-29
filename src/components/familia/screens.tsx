@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogHeader } from "@/components/ui/dialog";
 import { DEMO_PAIRING_CODE, devices, demoAlerts, plannedFeatures } from "@/lib/family-demo";
-import { createPairingInvite, listFamilyDevices, listFamilyLocations, revokeFamilyDevice, requestDeviceMediaSession, listDeviceMediaSessions, endDeviceMediaSession, type DeviceMediaSession, type FamilyDevice, type PairingInvite } from "@/lib/family-link-api";
+import { createPairingInvite, listFamilyDevices, listFamilyLocations, revokeFamilyDevice, requestDeviceMediaSession, listDeviceMediaSessions, endDeviceMediaSession, getTurnIceServers, type DeviceMediaSession, type FamilyDevice, type PairingInvite } from "@/lib/family-link-api";
 import { useFamilyDemo } from "./app-shell";
 import { DemoMap } from "./demo-map";
 import { DeviceCard } from "./device-card";
@@ -27,7 +27,7 @@ export function DevicesScreen() {
     finally { if (showLoading) setBusy(false); }
   }
   useEffect(() => { void load(); const timer = window.setInterval(() => void load(false), 5000); return () => window.clearInterval(timer); }, []);
-  async function requestMedia(id: string) { setMediaBusy(id); try { await requestDeviceMediaSession(id); toast.success("Solicitação enviada. Confirme no Samsung para autorizar câmera e microfone."); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível solicitar a transmissão."); } finally { setMediaBusy(""); } }
+  async function requestMedia(id: string) { setMediaBusy(id); try { const iceServers = await getTurnIceServers(); await requestDeviceMediaSession(id); toast.success(`Conexão preparada (${iceServers.length} servidores). Confirme no Samsung para autorizar câmera e microfone.`); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível preparar a conexão."); } finally { setMediaBusy(""); } }
   async function stopMedia(sessionId: string, deviceId: string) { setMediaBusy(deviceId); try { await endDeviceMediaSession(sessionId); toast.success("Solicitação de encerramento enviada."); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível encerrar a sessão."); } finally { setMediaBusy(""); } }
   async function revoke(id: string) {
     if (!window.confirm("Revogar o vínculo deste aparelho? Ele deixará de enviar sinais de conexão.")) return;
