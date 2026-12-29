@@ -209,6 +209,7 @@ class DeviceSessionService : LifecycleService() {
                             when (payload.optString("command")) {
                                 "pause" -> { webRtc?.setSendingEnabled(false); getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("media_status", "Envio pausado; câmera e microfone continuam ativos. Use Parar tudo para desligar.").apply(); updateNotification(); continue }
                                 "resume" -> { webRtc?.setSendingEnabled(true); getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("media_status", "Transmissão retomada.").apply(); updateNotification(); continue }
+                                "switch-camera" -> { webRtc?.switchCamera(); continue }
                             }
                             val ice = payload.optJSONArray("iceServers") ?: JSONArray()
                             if (webRtc == null) {
