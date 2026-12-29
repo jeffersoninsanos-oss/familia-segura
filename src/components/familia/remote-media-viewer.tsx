@@ -17,6 +17,7 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -126,6 +127,16 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
     recorderRef.current = null; setRecording(false);
   }
 
+  async function togglePause() {
+    const nextPaused = !paused;
+    try {
+      await writeDeviceMediaSignal(sessionId, "offer", { command: nextPaused ? "pause" : "resume" });
+      if (nextPaused && recording) stopRecording();
+      setPaused(nextPaused);
+      setStatus(nextPaused ? "Envio de áudio/vídeo pausado no Samsung." : "Envio de áudio/vídeo retomado.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível alterar a transmissão."); }
+  }
+
   async function stop() {
     if (recording) stopRecording();
     try { await writeDeviceMediaSignal(sessionId, "hangup", { reason: "owner-ended" }); } catch { /* session may already be offline */ }
@@ -140,10 +151,12 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
       <span className="text-xs text-muted-foreground">{connected ? "Conectado" : status}</span>
     </div>
     <video ref={videoRef} autoPlay playsInline controls className="w-full rounded-md bg-black" style={{ minHeight: 180, maxHeight: 420 }} />
+    {paused && <p className="mt-2 text-sm">Transmissão pausada. A sessão permanece visível no Samsung até ser encerrada.</p>}
     {recording && <p className="mt-2 text-sm font-medium text-destructive">● GRAVANDO áudio e vídeo — clique em parar para salvar o arquivo.</p>}
     {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
     <div className="mt-2 flex flex-wrap gap-2">
-      {!recording ? <Button size="sm" variant="outline" onClick={startRecording} disabled={!connected}>Iniciar gravação no computador</Button> : <Button size="sm" variant="destructive" onClick={stopRecording}>Parar e salvar gravação</Button>}
+      {connected && <Button size="sm" variant="outline" onClick={() => void togglePause()}>{paused ? "Retomar transmissão" : "Pausar transmissão"}</Button>}
+      {!recording ? <Button size="sm" variant="outline" onClick={startRecording} disabled={!connected || paused}>Iniciar gravação no computador</Button> : <Button size="sm" variant="destructive" onClick={stopRecording}>Parar e salvar gravação</Button>}
       <Button size="sm" variant="destructive" onClick={() => void stop()} disabled={busy}>Encerrar transmissão</Button>
       {onClose && <Button size="sm" variant="outline" onClick={onClose}>Fechar visualização</Button>}
     </div>
