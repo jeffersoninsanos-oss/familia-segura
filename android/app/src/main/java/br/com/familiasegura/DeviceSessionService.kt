@@ -10,6 +10,12 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -29,6 +35,8 @@ class DeviceSessionService : LifecycleService() {
         const val ACTION_STOP_ALL = "br.com.familiasegura.STOP_ALL"
         const val EXTRA_CAMERA = "camera_enabled"
         const val EXTRA_MIC = "microphone_enabled"
+        const val EXTRA_MEDIA_SESSION_ID = "media_session_id"
+        private const val SUPABASE_BASE = "https://cjgtrofbkgkzowjwvjix.supabase.co"
         private const val CHANNEL_ID = "device_session"
         private const val NOTIFICATION_ID = 4101
         private const val PREFS = "device_session_state"
@@ -42,6 +50,12 @@ class DeviceSessionService : LifecycleService() {
     private val cameraExecutor = Executors.newSingleThreadExecutor()
     private var cameraEnabled = false
     private var micEnabled = false
+    private var mediaSessionId: String? = null
+    private var webRtc: DeviceWebRtcSession? = null
+    private val signalHandler = Handler(Looper.getMainLooper())
+    @Volatile private var signalPollBusy = false
+    private var lastSignalId = 0L
+    private val signalPoll = object : Runnable { override fun run() { pollSignals(); if (mediaSessionId != null) signalHandler.postDelayed(this, 1500) } }
 
     override fun onCreate() {
         super.onCreate()
@@ -57,6 +71,7 @@ class DeviceSessionService : LifecycleService() {
             ACTION_START -> {
                 cameraEnabled = intent.getBooleanExtra(EXTRA_CAMERA, false)
                 micEnabled = intent.getBooleanExtra(EXTRA_MIC, false)
+                mediaSessionId = intent.getStringExtra(EXTRA_MEDIA_SESSION_ID)
                 if (!cameraEnabled && !micEnabled) { stopSelf(); return START_NOT_STICKY }
                 if (cameraEnabled && !hasPermission(Manifest.permission.CAMERA)) {
                     stopSelf(); return START_NOT_STICKY
@@ -65,8 +80,10 @@ class DeviceSessionService : LifecycleService() {
                     stopSelf(); return START_NOT_STICKY
                 }
                 startAsForeground()
-                if (cameraEnabled) startCamera()
-                if (micEnabled) startMicrophone()
+                if (mediaSessionId != null) startRemoteMedia() else {
+                    if (cameraEnabled) startCamera()
+                    if (micEnabled) startMicrophone()
+                }
                 saveState()
                 updateNotification()
             }
@@ -109,6 +126,7 @@ class DeviceSessionService : LifecycleService() {
     }
 
     private fun stopCamera() {
+        if (mediaSessionId != null) { stopRemoteMedia(); return }
         cameraProvider?.unbindAll()
         analysis?.clearAnalyzer()
         analysis = null
@@ -145,12 +163,125 @@ class DeviceSessionService : LifecycleService() {
     }
 
     private fun stopMicrophone() {
+        if (mediaSessionId != null) { stopRemoteMedia(); return }
         recording = false
         try { recorder?.stop() } catch (_: Exception) { }
         micEnabled = false
         saveState()
         updateNotification()
         stopIfIdle()
+    }
+
+
+    private fun startRemoteMedia() {
+        val sessionId = mediaSessionId ?: return
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        if (prefs.getString("device_uuid", null).isNullOrBlank() ||
+            SecureStore.get(this, "device_secret").isNullOrBlank() ||
+            !hasPermission(Manifest.permission.CAMERA) || !hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            stopSelf(); return
+        }
+        signalHandler.removeCallbacks(signalPoll)
+        signalHandler.post(signalPoll)
+        updateNotification()
+    }
+
+    private fun pollSignals() {
+        val sessionId = mediaSessionId ?: return
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val deviceId = prefs.getString("device_uuid", null) ?: return
+        val deviceSecret = SecureStore.get(this, "device_secret") ?: return
+        val apiKey = SecureStore.get(this, "supabase_publishable_key") ?: return
+        if (signalPollBusy) return
+        signalPollBusy = true
+        Thread {
+            try {
+                val body = JSONObject().put("p_session_id", sessionId).put("p_after_id", lastSignalId)
+                    .put("p_device_uuid", deviceId).put("p_device_secret", deviceSecret)
+                val rows = rpcRaw("read_device_media_signals_v2", body, apiKey)
+                for (i in 0 until rows.length()) {
+                    val row = rows.optJSONObject(i) ?: continue
+                    lastSignalId = maxOf(lastSignalId, row.optLong("signal_id"))
+                    if (row.optString("sender") != "owner") continue
+                    val payload = row.optJSONObject("payload") ?: continue
+                    when (row.optString("signal_type")) {
+                        "offer" -> {
+                            val ice = payload.optJSONArray("iceServers") ?: JSONArray()
+                            if (webRtc == null) {
+                                webRtc = DeviceWebRtcSession(this, ice, { type, data -> sendDeviceSignal(sessionId, type, data) }) { state ->
+                                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("media_status", state).apply()
+                                    updateNotification()
+                                }
+                                webRtc?.acceptOffer(payload.optString("sdp"))
+                                setMediaState(sessionId, deviceId, deviceSecret, apiKey, "active")
+                            }
+                        }
+                        "ice" -> webRtc?.addIce(payload)
+                        "hangup" -> stopRemoteMedia()
+                    }
+                }
+            } catch (e: Exception) {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("media_status", "Falha na sinalização: " + (e.message ?: "sem conexão")).apply()
+            } finally { signalPollBusy = false }
+        }.start()
+    }
+
+    private fun sendDeviceSignal(sessionId: String, type: String, payload: JSONObject) {
+        Thread {
+            try {
+                val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                val deviceId = prefs.getString("device_uuid", null) ?: return@Thread
+                val deviceSecret = SecureStore.get(this, "device_secret") ?: return@Thread
+                val apiKey = SecureStore.get(this, "supabase_publishable_key") ?: return@Thread
+                val body = JSONObject().put("p_session_id", sessionId).put("p_sender", "device")
+                    .put("p_signal_type", type).put("p_payload", payload)
+                    .put("p_device_uuid", deviceId).put("p_device_secret", deviceSecret)
+                rpcRaw("write_device_media_signal_v2", body, apiKey)
+            } catch (_: Exception) { }
+        }.start()
+    }
+
+    private fun setMediaState(sessionId: String, deviceId: String, deviceSecret: String, apiKey: String, state: String) {
+        try {
+            rpcRaw("set_device_media_session_state_v2",
+                JSONObject().put("p_session_id", sessionId).put("p_device_uuid", deviceId)
+                    .put("p_device_secret", deviceSecret).put("p_state", state), apiKey)
+        } catch (_: Exception) { }
+    }
+
+    private fun rpcRaw(name: String, body: JSONObject, apiKey: String): JSONArray {
+        val connection = (URL(SUPABASE_BASE + "/rest/v1/rpc/" + name).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; connectTimeout = 12000; readTimeout = 12000
+            setRequestProperty("apikey", apiKey); setRequestProperty("Authorization", "Bearer " + apiKey)
+            setRequestProperty("Content-Type", "application/json"); doOutput = true
+            outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        }
+        val code = connection.responseCode
+        val text = (if (code in 200..299) connection.inputStream else connection.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        connection.disconnect()
+        if (code !in 200..299) throw IllegalStateException("Supabase HTTP " + code + ": " + text)
+        return if (text.trim().startsWith("[")) JSONArray(text) else JSONArray()
+    }
+
+    private fun stopRemoteMedia() {
+        signalHandler.removeCallbacks(signalPoll)
+        webRtc?.close(); webRtc = null
+        val sessionId = mediaSessionId
+        mediaSessionId = null
+        if (sessionId != null) {
+            Thread {
+                try {
+                    val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                    val deviceId = prefs.getString("device_uuid", null) ?: return@Thread
+                    val secret = SecureStore.get(this, "device_secret") ?: return@Thread
+                    val key = SecureStore.get(this, "supabase_publishable_key") ?: return@Thread
+                    setMediaState(sessionId, deviceId, secret, key, "ended")
+                } catch (_: Exception) { }
+            }.start()
+        }
+        cameraEnabled = false; micEnabled = false; saveState()
+        stopSelf()
     }
 
     private fun stopIfIdle() {
@@ -172,7 +303,7 @@ class DeviceSessionService : LifecycleService() {
     private fun buildNotification(): Notification {
         val stopIntent = Intent(this, DeviceSessionService::class.java).setAction(ACTION_STOP_ALL)
         val stopPending = PendingIntent.getService(this, 4102, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val active = listOfNotNull(if (cameraEnabled) "Câmera" else null, if (micEnabled) "Microfone" else null).joinToString(" e ")
+        val active = if (mediaSessionId != null) "Câmera e microfone via WebRTC" else listOfNotNull(if (cameraEnabled) "Câmera" else null, if (micEnabled) "Microfone" else null).joinToString(" e ")
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("Família Segura — sessão ativa")
@@ -195,6 +326,8 @@ class DeviceSessionService : LifecycleService() {
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
     override fun onDestroy() {
+        signalHandler.removeCallbacks(signalPoll)
+        webRtc?.close(); webRtc = null
         recording = false
         try { recorder?.stop() } catch (_: Exception) { }
         cameraProvider?.unbindAll()
