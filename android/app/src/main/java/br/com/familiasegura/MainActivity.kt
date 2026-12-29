@@ -264,7 +264,7 @@ class MainActivity : ComponentActivity() {
                     val missing = arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
                         .filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
                         .toTypedArray()
-                    if (missing.isEmpty()) beginSession(true, true, sessionId)
+                    if (missing.isEmpty()) { pendingMediaSessionId = null; beginSession(true, true, sessionId) }
                     else ActivityCompat.requestPermissions(this, missing, REQ_MEDIA_SESSION)
                 }
                 "Solicitação aceita. O Android pedirá as permissões antes de iniciar a sessão visível."
