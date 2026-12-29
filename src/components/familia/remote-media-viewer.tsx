@@ -10,9 +10,13 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
   const timerRef = useRef<number | null>(null);
   const lastSignalRef = useRef(0);
   const queuedIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const pendingRemoteIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
   const [status, setStatus] = useState("Aguardando início da conexão…");
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [recording, setRecording] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -68,7 +72,7 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
                 await pc.setRemoteDescription({ type: "answer", sdp: signal.payload.sdp });
                 setStatus("Resposta recebida. Negociando mídia…");
               } else if (signal.signal_type === "ice") {
-                try { await pc.addIceCandidate(signal.payload as RTCIceCandidateInit); } catch { /* ICE may arrive before remote SDP. */ }
+                if (!pc.remoteDescription) pendingRemoteIceRef.current.push(signal.payload as RTCIceCandidateInit);\n                else { try { await pc.addIceCandidate(signal.payload as RTCIceCandidateInit); } catch { /* Ignore stale ICE after close. */ } }
               } else if (signal.signal_type === "hangup") {
                 setStatus("O Samsung encerrou a sessão.");
                 pc.close();
@@ -94,8 +98,35 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
     };
   }, [sessionId]);
 
+  function startRecording() {
+    const stream = videoRef.current?.srcObject as MediaStream | null;
+    if (!stream || !stream.getTracks().length) { setError("Ainda não há áudio/vídeo para gravar."); return; }
+    if (typeof MediaRecorder === "undefined") { setError("Este navegador não oferece gravação compatível."); return; }
+    try {
+      const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus") ? "video/webm;codecs=vp8,opus" : "video/webm";
+      const recorder = new MediaRecorder(stream, { mimeType });
+      recordedChunksRef.current = [];
+      recorder.ondataavailable = (event) => { if (event.data.size) recordedChunksRef.current.push(event.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || "video/webm" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url; link.download = "familia-segura-sessao-" + sessionId + ".webm";
+        link.click(); URL.revokeObjectURL(url);
+        recordedChunksRef.current = [];
+      };
+      recorder.start(1000); recorderRef.current = recorder; setRecording(true); setError("");
+    } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível iniciar a gravação."); }
+  }
+
+  function stopRecording() {
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+    recorderRef.current = null; setRecording(false);
+  }
+
   async function stop() {
-    try { await writeDeviceMediaSignal(sessionId, "hangup", { reason: "owner-ended" }); } catch { /* session may already be offline */ }
+    if (recording) stopRecording();\n    try { await writeDeviceMediaSignal(sessionId, "hangup", { reason: "owner-ended" }); } catch { /* session may already be offline */ }
     peerRef.current?.close();
     setConnected(false); setStatus("Sessão encerrada pelo painel.");
     onClose?.();
@@ -107,7 +138,7 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
       <span className="text-xs text-muted-foreground">{connected ? "Conectado" : status}</span>
     </div>
     <video ref={videoRef} autoPlay playsInline controls className="w-full rounded-md bg-black" style={{ minHeight: 180, maxHeight: 420 }} />
-    {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
+    {recording && <p className="mt-2 text-sm font-medium text-destructive">● GRAVANDO áudio e vídeo — clique em parar para salvar o arquivo.</p>}\n    {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
     <div className="mt-2 flex flex-wrap gap-2">
       <Button size="sm" variant="destructive" onClick={() => void stop()} disabled={busy}>Encerrar transmissão</Button>
       {onClose && <Button size="sm" variant="outline" onClick={onClose}>Fechar visualização</Button>}
