@@ -6,6 +6,9 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.appcompat.app.AlertDialog
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -42,6 +45,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var code: EditText
     private var pendingCamera = false
     private var pendingMic = false
+    private val mediaPollHandler = Handler(Looper.getMainLooper())
+    @Volatile private var mediaPollBusy = false
+    private var mediaPromptOpen = false
+    private val mediaPollRunnable = object : Runnable {
+        override fun run() {
+            pollMediaRequests()
+            mediaPollHandler.postDelayed(this, 5000)
+        }
+    }
 
     private fun secret(name: String) = SecureStore.get(this, name)
     private fun save(name: String, value: String) = SecureStore.put(this, name, value)
@@ -198,6 +210,60 @@ class MainActivity : ComponentActivity() {
         return result.opt("_array") ?: result
     }
 
+    // Solicitações remotas são apenas notificadas enquanto o app está aberto e visível.
+    // A câmera/microfone nunca são ligados sem aceite explícito nesta tela.
+    private fun pollMediaRequests() {
+        val deviceSecret = secret("device_secret") ?: return
+        val deviceId = prefs.getString("device_uuid", null) ?: return
+        if (mediaPollBusy || isFinishing || isDestroyed) return
+        mediaPollBusy = true
+        io.execute {
+            try {
+                val result = rpc("poll_device_media_requests_v2",
+                    JSONObject().put("p_device_uuid", deviceId).put("p_device_secret", deviceSecret), null)
+                val rows = result as? JSONArray
+                val row = rows?.optJSONObject(0)
+                val sessionId = row?.optString("session_id").orEmpty()
+                if (sessionId.isNotBlank()) runOnUiThread {
+                    if (!isFinishing && !isDestroyed && !mediaPromptOpen &&
+                        prefs.getString("last_media_prompt_session", null) != sessionId) {
+                        prefs.edit().putString("last_media_prompt_session", sessionId).apply()
+                        showMediaConsentDialog(sessionId)
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { if (::status.isInitialized) status.text = "Verificação de solicitações: ${e.message ?: "sem conexão"}" }
+            } finally { mediaPollBusy = false }
+        }
+    }
+
+    private fun showMediaConsentDialog(sessionId: String) {
+        mediaPromptOpen = true
+        AlertDialog.Builder(this)
+            .setTitle("Solicitação de câmera e microfone")
+            .setMessage("O responsável solicitou uma sessão de áudio e vídeo. Se aceitar, o aplicativo solicitará as permissões necessárias e mostrará um indicador visível. Você pode recusar ou encerrar a sessão neste celular.")
+            .setCancelable(false)
+            .setPositiveButton("Aceitar") { _, _ -> respondMediaRequest(sessionId, true) }
+            .setNegativeButton("Recusar") { _, _ -> respondMediaRequest(sessionId, false) }
+            .setOnDismissListener { mediaPromptOpen = false }
+            .show()
+    }
+
+    private fun respondMediaRequest(sessionId: String, approved: Boolean) {
+        val deviceSecret = secret("device_secret") ?: return
+        val deviceId = prefs.getString("device_uuid", null) ?: return
+        runTask(if (approved) "Enviando aceite…" else "Enviando recusa…") {
+            val result = rpc("respond_device_media_session_v2",
+                JSONObject().put("p_session_id", sessionId).put("p_device_uuid", deviceId)
+                    .put("p_device_secret", deviceSecret).put("p_approved", approved), null)
+            val state = (result as? JSONObject)?.optString("respond_device_media_session_v2").orEmpty()
+            if (approved) {
+                // O aceite autoriza a etapa de mídia futura, mas não inicia captura nesta versão.
+                "Solicitação aceita no celular. A transmissão ainda não está habilitada nesta versão."
+            } else "Solicitação recusada no celular."
+        }
+    }
+
     private fun toggleLocationTracking() {
         if (prefs.getBoolean("location_tracking_enabled", false)) {
             startService(Intent(this, LocationTrackingService::class.java).setAction(LocationTrackingService.ACTION_STOP))
@@ -345,6 +411,20 @@ class MainActivity : ComponentActivity() {
         status.text = "Localização: $locationStatus\nÚltima posição: ${lastCaptured ?: "nenhuma"}\nÚltimo envio: ${lastSent ?: "nenhum"}\nPontos aguardando envio: $queue\nCâmera: ${if(cam) "ATIVA" else "parada"} | Microfone: ${if(mic) "ATIVO" else "parado"} | Pareamento: ${if(secret("device_secret").isNullOrBlank()) "pendente" else "registrado"}"
     }
     private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_LONG).show()
-    override fun onResume(){ super.onResume(); if(::status.isInitialized) { refresh(); if(!secret("device_secret").isNullOrBlank()) heartbeat() } }
-    override fun onDestroy(){ io.shutdown(); super.onDestroy() }
+    override fun onResume(){
+        super.onResume()
+        if(::status.isInitialized) {
+            refresh()
+            if(!secret("device_secret").isNullOrBlank()) {
+                heartbeat()
+                mediaPollHandler.removeCallbacks(mediaPollRunnable)
+                mediaPollHandler.post(mediaPollRunnable)
+            }
+        }
+    }
+    override fun onPause(){
+        mediaPollHandler.removeCallbacks(mediaPollRunnable)
+        super.onPause()
+    }
+    override fun onDestroy(){ mediaPollHandler.removeCallbacks(mediaPollRunnable); io.shutdown(); super.onDestroy() }
 }
