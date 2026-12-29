@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
         private const val REQ_NOTIF = 203
         private const val REQ_LOCATION = 204
         private const val REQ_BACKGROUND_LOCATION = 205
+        private const val REQ_MEDIA_SESSION = 206
     }
     private val io = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("device_session_state", MODE_PRIVATE) }
@@ -45,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var code: EditText
     private var pendingCamera = false
     private var pendingMic = false
+    private var pendingMediaSessionId: String? = null
     private val mediaPollHandler = Handler(Looper.getMainLooper())
     @Volatile private var mediaPollBusy = false
     private var mediaPromptOpen = false
@@ -100,7 +102,7 @@ class MainActivity : ComponentActivity() {
         root.addView(label("Com sua autorização, o compartilhamento visível registra a posição pelo GPS, guarda pontos sem internet e sincroniza quando a conexão voltar. O serviço pode ser interrompido a qualquer momento."))
         locationButton = button(if (prefs.getBoolean("location_tracking_enabled", false)) "Parar compartilhamento de localização" else "Iniciar compartilhamento de localização") { toggleLocationTracking() }; root.addView(locationButton)
         root.addView(section("Recursos locais autorizados"))
-        root.addView(label("Câmera e microfone funcionam somente com sua autorização no Android. Nesta versão, não há transmissão de áudio ou vídeo para o painel."))
+        root.addView(label("Câmera e microfone só são usados após aceitar uma solicitação no celular e conceder as permissões do Android. Uma notificação permanente mostra a sessão e permite pará-la."))
         cameraButton = button("Ativar câmera") { toggleCamera() }; root.addView(cameraButton)
         micButton = button("Ativar microfone") { toggleMic() }; root.addView(micButton)
         root.addView(button("Parar todas as sessões") { sendServiceAction(DeviceSessionService.ACTION_STOP_ALL) })
@@ -253,14 +255,32 @@ class MainActivity : ComponentActivity() {
         val deviceSecret = secret("device_secret") ?: return
         val deviceId = prefs.getString("device_uuid", null) ?: return
         runTask(if (approved) "Enviando aceite…" else "Enviando recusa…") {
-            val result = rpc("respond_device_media_session_v2",
+            rpc("respond_device_media_session_v2",
                 JSONObject().put("p_session_id", sessionId).put("p_device_uuid", deviceId)
                     .put("p_device_secret", deviceSecret).put("p_approved", approved), null)
-            val state = (result as? JSONObject)?.optString("_scalar_text").orEmpty()
             if (approved) {
-                // O aceite autoriza a etapa de mídia futura, mas não inicia captura nesta versão.
-                "Solicitação aceita no celular. A transmissão ainda não está habilitada nesta versão."
+                runOnUiThread {
+                    pendingMediaSessionId = sessionId
+                    val missing = arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                        .filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+                        .toTypedArray()
+                    if (missing.isEmpty()) beginSession(true, true, sessionId)
+                    else ActivityCompat.requestPermissions(this, missing, REQ_MEDIA_SESSION)
+                }
+                "Solicitação aceita. O Android pedirá as permissões antes de iniciar a sessão visível."
             } else "Solicitação recusada no celular."
+        }
+    }
+
+    private fun endApprovedMediaSession(sessionId: String) {
+        val deviceSecret = secret("device_secret") ?: return
+        val deviceId = prefs.getString("device_uuid", null) ?: return
+        io.execute {
+            try {
+                rpc("set_device_media_session_state_v2",
+                    JSONObject().put("p_session_id", sessionId).put("p_device_uuid", deviceId)
+                        .put("p_device_secret", deviceSecret).put("p_state", "ended"), null)
+            } catch (_: Exception) { }
         }
     }
 
@@ -360,11 +380,12 @@ class MainActivity : ComponentActivity() {
             pendingMic=true; ActivityCompat.requestPermissions(this,arrayOf(Manifest.permission.RECORD_AUDIO),REQ_MIC)
         } else beginSession(prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA,false),true)
     }
-    private fun beginSession(camera:Boolean,mic:Boolean) {
+    private fun beginSession(camera:Boolean,mic:Boolean, mediaSessionId:String? = null) {
         if(!camera && !mic) return
         val intent=Intent(this,DeviceSessionService::class.java).apply {
             action=DeviceSessionService.ACTION_START
             putExtra(DeviceSessionService.EXTRA_CAMERA,camera); putExtra(DeviceSessionService.EXTRA_MIC,mic)
+            if (mediaSessionId != null) putExtra(DeviceSessionService.EXTRA_MEDIA_SESSION_ID, mediaSessionId)
         }
         ContextCompat.startForegroundService(this,intent)
         window.decorView.postDelayed({refresh()},500)
@@ -394,6 +415,12 @@ class MainActivity : ComponentActivity() {
         }
         if(granted && requestCode==REQ_CAMERA && pendingCamera) beginSession(true,prefs.getBoolean(DeviceSessionService.EXTRA_MIC,false))
         if(granted && requestCode==REQ_MIC && pendingMic) beginSession(prefs.getBoolean(DeviceSessionService.EXTRA_CAMERA,false),true)
+        if (requestCode == REQ_MEDIA_SESSION) {
+            val sessionId = pendingMediaSessionId
+            pendingMediaSessionId = null
+            if (granted && sessionId != null) beginSession(true, true, sessionId)
+            else if (sessionId != null) { toast("Permissões negadas. A sessão não foi iniciada."); endApprovedMediaSession(sessionId) }
+        }
         pendingCamera=false; pendingMic=false; refresh()
     }
     private fun refresh() {
