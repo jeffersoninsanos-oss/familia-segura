@@ -18,6 +18,8 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
   const [connected, setConnected] = useState(false);
   const [recording, setRecording] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [cameraSide, setCameraSide] = useState<"front" | "back">("front");
+  const [switchingCamera, setSwitchingCamera] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -80,6 +82,10 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
               } else if (signal.signal_type === "ice") {
                 if (!pc.remoteDescription) pendingRemoteIceRef.current.push(signal.payload as RTCIceCandidateInit);
                 else { try { await pc.addIceCandidate(signal.payload as RTCIceCandidateInit); } catch { /* Ignore stale ICE after close. */ } }
+              } else if (signal.signal_type === "camera-state") {
+                setCameraSide(signal.payload.front === true ? "front" : "back");
+                setSwitchingCamera(false);
+                setStatus(signal.payload.front === true ? "Câmera frontal ativa." : "Câmera traseira ativa.");
               } else if (signal.signal_type === "hangup") {
                 setStatus("O Samsung encerrou a sessão.");
                 pc.close();
@@ -142,6 +148,20 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
     } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível alterar a transmissão."); }
   }
 
+  async function switchCamera() {
+    if (switchingCamera || !connected || paused) return;
+    setSwitchingCamera(true);
+    setError("");
+    try {
+      await writeDeviceMediaSignal(sessionId, "offer", { command: "switch-camera" });
+      setStatus("Solicitando troca de câmera no Samsung…");
+      window.setTimeout(() => setSwitchingCamera(false), 5000);
+    } catch (e) {
+      setSwitchingCamera(false);
+      setError(e instanceof Error ? e.message : "Não foi possível solicitar a troca de câmera.");
+    }
+  }
+
   async function stop() {
     if (recording) stopRecording();
     try { await writeDeviceMediaSignal(sessionId, "hangup", { reason: "owner-ended" }); } catch { /* session may already be offline */ }
@@ -160,6 +180,7 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
     {recording && <p className="mt-2 text-sm font-medium text-destructive">● GRAVANDO áudio e vídeo — clique em parar para salvar o arquivo.</p>}
     {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
     <div className="mt-2 flex flex-wrap gap-2">
+      {connected && <Button size="sm" variant="outline" onClick={() => void switchCamera()} disabled={paused || switchingCamera}>{switchingCamera ? "Trocando câmera…" : cameraSide === "front" ? "Usar câmera traseira" : "Usar câmera frontal"}</Button>}
       {connected && <Button size="sm" variant="outline" onClick={() => void togglePause()}>{paused ? "Retomar transmissão" : "Pausar transmissão"}</Button>}
       {!recording ? <Button size="sm" variant="outline" onClick={startRecording} disabled={!connected || paused}>Iniciar gravação no computador</Button> : <Button size="sm" variant="destructive" onClick={stopRecording}>Parar e salvar gravação</Button>}
       <Button size="sm" variant="destructive" onClick={() => void stop()} disabled={busy}>Encerrar transmissão</Button>
