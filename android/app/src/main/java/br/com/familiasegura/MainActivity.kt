@@ -465,6 +465,25 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if(::status.isInitialized) {
             refresh()
+            // Retoma somente o compartilhamento de localização já autorizado pelo usuário.
+            if (prefs.getBoolean("location_tracking_enabled", false)) {
+                val fine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                val coarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                val background = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+                if ((fine || coarse) && background) {
+                    try {
+                        ContextCompat.startForegroundService(this, Intent(this, LocationTrackingService::class.java).setAction(LocationTrackingService.ACTION_START))
+                    } catch (e: Exception) {
+                        prefs.edit().putString("location_service_status", "Não foi possível retomar: ${e.message ?: "verifique as permissões"}").apply()
+                        refresh()
+                    }
+                } else {
+                    prefs.edit().putBoolean("location_tracking_enabled", false)
+                        .putString("location_service_status", "Permissão de localização em segundo plano precisa ser revisada nas configurações do Android.").apply()
+                    refresh()
+                }
+            }
             if(!secret("device_secret").isNullOrBlank()) {
                 heartbeat()
                 mediaPollHandler.removeCallbacks(mediaPollRunnable)
