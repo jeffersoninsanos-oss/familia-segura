@@ -146,3 +146,32 @@ export async function listFamilyLocations(): Promise<DeviceLocation[]> {
   }
   return all;
 }
+
+
+export type DeviceMediaSession = {
+  session_id: string;
+  status: "pending" | "approved" | "rejected" | "active" | "ended" | "expired";
+  requested_at: string;
+  expires_at: string;
+  approved_at: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+};
+export async function requestDeviceMediaSession(deviceLinkId: string): Promise<string> {
+  const result = await request("/rest/v1/rpc/request_device_media_session_v2", {
+    method: "POST", body: JSON.stringify({ p_device_link_id: deviceLinkId }),
+  });
+  if (typeof result !== "string") throw new Error("O Supabase não retornou o identificador da solicitação.");
+  return result;
+}
+export async function listDeviceMediaSessions(deviceLinkId: string): Promise<DeviceMediaSession[]> {
+  const rows = await request("/rest/v1/rpc/list_device_media_sessions_v2", {
+    method: "POST", body: JSON.stringify({ p_device_link_id: deviceLinkId }),
+  });
+  return Array.isArray(rows) ? rows as DeviceMediaSession[] : [];
+}
+export async function endDeviceMediaSession(sessionId: string): Promise<void> {
+  await request("/rest/v1/rpc/end_device_media_session_v2", {
+    method: "POST", body: JSON.stringify({ p_session_id: sessionId }),
+  });
+}
