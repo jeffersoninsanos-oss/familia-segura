@@ -29,6 +29,7 @@ class DeviceWebRtcSession(
     private val audioSource: AudioSource
     private val videoTrack: VideoTrack
     private val audioTrack: AudioTrack
+    @Volatile private var frontCameraActive = true
 
     init {
         PeerConnectionFactory.initialize(
@@ -83,6 +84,7 @@ class DeviceWebRtcSession(
         val cameraName = enumerator.deviceNames.firstOrNull { enumerator.isFrontFacing(it) }
             ?: enumerator.deviceNames.firstOrNull()
             ?: throw IllegalStateException("Nenhuma câmera disponível.")
+        frontCameraActive = enumerator.isFrontFacing(cameraName)
         capturer = enumerator.createCapturer(cameraName, null)
             ?: throw IllegalStateException("Não foi possível abrir a câmera.")
         textureHelper = SurfaceTextureHelper.create("FS-Camera", egl.eglBaseContext)
@@ -124,6 +126,20 @@ class DeviceWebRtcSession(
             override fun onCreateFailure(error: String?) { onState("Falha na oferta: $error") }
             override fun onSetFailure(error: String?) { onState("Falha ao aceitar oferta: $error") }
         }, offer)
+    }
+
+    fun switchCamera() {
+        if (closed.get()) return
+        capturer.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
+            override fun onCameraSwitchDone(isFrontCamera: Boolean) {
+                frontCameraActive = isFrontCamera
+                onSignal("camera-state", JSONObject().put("front", isFrontCamera))
+                onState(if (isFrontCamera) "Câmera frontal ativa." else "Câmera traseira ativa.")
+            }
+            override fun onCameraSwitchError(errorDescription: String?) {
+                onState("Não foi possível trocar a câmera: ${errorDescription ?: "erro desconhecido"}")
+            }
+        })
     }
 
     fun setSendingEnabled(enabled: Boolean) {
