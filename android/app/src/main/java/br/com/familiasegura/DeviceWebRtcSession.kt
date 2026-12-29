@@ -139,7 +139,7 @@ class DeviceWebRtcSession(
         capturer.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
             override fun onCameraSwitchDone(isFrontCamera: Boolean) {
                 frontCameraActive = isFrontCamera
-                onSignal("camera-state", JSONObject().put("front", isFrontCamera))
+                onSignal("answer", JSONObject().put("event", "camera-state").put("front", isFrontCamera))
                 onState(if (isFrontCamera) "Câmera frontal ativa." else "Câmera traseira ativa.")
             }
             override fun onCameraSwitchError(errorDescription: String?) {
