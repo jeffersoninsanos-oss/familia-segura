@@ -25,6 +25,9 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
   useEffect(() => {
     let cancelled = false;
     let offerSent = false;
+    let reconnectTimer: number | null = null;
+    let reconnecting = false;
+    let reconnectAttempts = 0;
     const start = async () => {
       setBusy(true); setError("");
       try {
@@ -41,10 +44,51 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
           }
           setStatus("Mídia recebida do Samsung.");
         };
+        const scheduleIceRestart = (delayMs: number) => {
+          if (cancelled || reconnectTimer !== null || reconnecting || reconnectAttempts >= 12) return;
+          reconnectTimer = window.setTimeout(async () => {
+            reconnectTimer = null;
+            if (cancelled || pc.signalingState !== "stable") {
+              if (!cancelled && reconnectAttempts < 12) scheduleIceRestart(2500);
+              return;
+            }
+            reconnecting = true;
+            try {
+              setStatus("Internet oscilou. Tentando reconectar automaticamente…");
+              pc.restartIce();
+              const restartOffer = await pc.createOffer({ iceRestart: true });
+              await pc.setLocalDescription(restartOffer);
+              await writeDeviceMediaSignal(sessionId, "offer", {
+                type: "offer",
+                sdp: restartOffer.sdp,
+                iceServers,
+                iceRestart: true,
+              });
+              reconnectAttempts += 1;
+              setStatus("Reconexão solicitada. Aguardando o Samsung restabelecer a mídia…");
+            } catch (e) {
+              reconnectAttempts += 1;
+              setError(e instanceof Error ? e.message : "Falha ao tentar reconectar.");
+              if (reconnectAttempts < 12) scheduleIceRestart(Math.min(15000, 2000 * reconnectAttempts));
+            } finally {
+              reconnecting = false;
+            }
+          }, delayMs);
+        };
         pc.onconnectionstatechange = () => {
           const state = pc.connectionState;
-          setStatus(state === "connected" ? "Conectado — áudio e vídeo recebidos." : "Conexão: " + state);
+          setStatus(state === "connected" ? "Conectado — áudio e vídeo recebidos." :
+            state === "disconnected" || state === "failed" ? "Conexão interrompida. Recuperando automaticamente…" : "Conexão: " + state);
           setConnected(state === "connected");
+          if (state === "connected") {
+            reconnectAttempts = 0;
+            if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          } else if (state === "failed") {
+            scheduleIceRestart(500);
+          } else if (state === "disconnected") {
+            scheduleIceRestart(2500);
+          }
         };
         pc.onicecandidate = (event) => {
           if (!event.candidate) return;
@@ -102,6 +146,7 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
     return () => {
       cancelled = true;
       if (timerRef.current !== null) window.clearInterval(timerRef.current);
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       const pc = peerRef.current;
       if (pc) {
         pc.ontrack = null; pc.onicecandidate = null; pc.close();
