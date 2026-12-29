@@ -418,7 +418,7 @@ class MainActivity : ComponentActivity() {
         if (requestCode == REQ_MEDIA_SESSION) {
             val sessionId = pendingMediaSessionId
             pendingMediaSessionId = null
-            if (granted && sessionId != null) beginSession(true, true, sessionId)
+            if (permissions.isNotEmpty() && permissions.indices.all { grantResults.getOrNull(it) == PackageManager.PERMISSION_GRANTED } && sessionId != null) beginSession(true, true, sessionId)
             else if (sessionId != null) { toast("Permissões negadas. A sessão não foi iniciada."); endApprovedMediaSession(sessionId) }
         }
         pendingCamera=false; pendingMic=false; refresh()
