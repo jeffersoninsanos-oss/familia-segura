@@ -20,13 +20,13 @@ export function DevicesScreen() {
   const [revoking, setRevoking] = useState("");
   const [mediaSessions, setMediaSessions] = useState<Record<string, DeviceMediaSession[]>>({});
   const [mediaBusy, setMediaBusy] = useState("");
-  async function load() {
-    setBusy(true); setError("");
+  async function load(showLoading = true) {
+    if (showLoading) setBusy(true); setError("");
     try { const linked = await listFamilyDevices(); setItems(linked); const results = await Promise.all(linked.filter(d => !d.revoked_at).map(async d => ({ id: d.id, sessions: await listDeviceMediaSessions(d.id).catch(() => []) }))); setMediaSessions(Object.fromEntries(results.map(x => [x.id, x.sessions]))); }
     catch (e) { setError(e instanceof Error ? e.message : "Não foi possível carregar os aparelhos."); }
-    finally { setBusy(false); }
+    finally { if (showLoading) setBusy(false); }
   }
-  useEffect(() => { void load(); const timer = window.setInterval(() => void load(), 5000); return () => window.clearInterval(timer); }, []);
+  useEffect(() => { void load(); const timer = window.setInterval(() => void load(false), 5000); return () => window.clearInterval(timer); }, []);
   async function requestMedia(id: string) { setMediaBusy(id); try { await requestDeviceMediaSession(id); toast.success("Solicitação enviada. Confirme no Samsung para autorizar câmera e microfone."); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível solicitar a transmissão."); } finally { setMediaBusy(""); } }
   async function stopMedia(sessionId: string, deviceId: string) { setMediaBusy(deviceId); try { await endDeviceMediaSession(sessionId); toast.success("Solicitação de encerramento enviada."); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível encerrar a sessão."); } finally { setMediaBusy(""); } }
   async function revoke(id: string) {
