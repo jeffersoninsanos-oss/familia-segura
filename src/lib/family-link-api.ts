@@ -208,3 +208,30 @@ export async function getTurnIceServers(): Promise<TurnIceServer[]> {
   if (!hasTurn) throw new Error("O Metered não retornou um servidor TURN disponível.");
   return servers;
 }
+
+export type DeviceMediaSignal = {
+  signal_id: number;
+  sender: "owner" | "device";
+  signal_type: "offer" | "answer" | "ice" | "hangup";
+  payload: Record<string, unknown>;
+  created_at: string;
+};
+
+export async function writeDeviceMediaSignal(
+  sessionId: string,
+  signalType: DeviceMediaSignal["signal_type"],
+  payload: Record<string, unknown>,
+): Promise<void> {
+  await request("/rest/v1/rpc/write_device_media_signal_v2", {
+    method: "POST",
+    body: JSON.stringify({ p_session_id: sessionId, p_sender: "owner", p_signal_type: signalType, p_payload: payload }),
+  });
+}
+
+export async function readDeviceMediaSignals(sessionId: string, afterId: number): Promise<DeviceMediaSignal[]> {
+  const rows = await request("/rest/v1/rpc/read_device_media_signals_v2", {
+    method: "POST",
+    body: JSON.stringify({ p_session_id: sessionId, p_after_id: afterId }),
+  });
+  return Array.isArray(rows) ? rows as DeviceMediaSignal[] : [];
+}
