@@ -45,11 +45,11 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
           setStatus("Mídia recebida do Samsung.");
         };
         const scheduleIceRestart = (delayMs: number) => {
-          if (cancelled || reconnectTimer !== null || reconnecting || reconnectAttempts >= 12) return;
+          if (cancelled || reconnectTimer !== null || reconnecting) return;
           reconnectTimer = window.setTimeout(async () => {
             reconnectTimer = null;
             if (cancelled || pc.signalingState !== "stable") {
-              if (!cancelled && reconnectAttempts < 12) scheduleIceRestart(2500);
+              if (!cancelled) scheduleIceRestart(2500);
               return;
             }
             reconnecting = true;
@@ -69,7 +69,7 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
             } catch (e) {
               reconnectAttempts += 1;
               setError(e instanceof Error ? e.message : "Falha ao tentar reconectar.");
-              if (reconnectAttempts < 12) scheduleIceRestart(Math.min(15000, 2000 * reconnectAttempts));
+              scheduleIceRestart(Math.min(30000, Math.max(3000, 2000 * reconnectAttempts)));
             } finally {
               reconnecting = false;
             }
