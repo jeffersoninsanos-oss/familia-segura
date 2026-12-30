@@ -68,6 +68,40 @@ class DeviceSessionService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
+            null -> {
+                // Android may recreate a sticky foreground service after reclaiming the process.
+                // Restore only the exact session that was previously approved by the device user.
+                val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                val savedSessionId = prefs.getString("approved_media_session_id", null)
+                val savedCamera = prefs.getBoolean(EXTRA_CAMERA, false)
+                val savedMic = prefs.getBoolean(EXTRA_MIC, false)
+                if (!savedSessionId.isNullOrBlank() && (savedCamera || savedMic) &&
+                    (!savedCamera || hasPermission(Manifest.permission.CAMERA)) &&
+                    (!savedMic || hasPermission(Manifest.permission.RECORD_AUDIO))) {
+                    mediaSessionId = savedSessionId
+                    cameraEnabled = savedCamera
+                    micEnabled = savedMic
+                    try {
+                        startAsForeground()
+                        startRemoteMedia()
+                        saveState()
+                        prefs.edit().putString(
+                            "media_status",
+                            "Sessão previamente autorizada restaurada; aguardando reconexão."
+                        ).apply()
+                        updateNotification()
+                    } catch (_: RuntimeException) {
+                        // Android may deny a background camera/microphone FGS restart on newer versions.
+                        // Never bypass that restriction; wait for the user to reopen the app.
+                        releaseSessionWakeLock()
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                } else {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+            }
             ACTION_STOP_CAMERA -> stopCamera()
             ACTION_STOP_MIC -> stopMicrophone()
             ACTION_STOP_ALL -> { stopCamera(); stopMicrophone(); stopSelf(); return START_NOT_STICKY }
@@ -125,8 +159,13 @@ class DeviceSessionService : LifecycleService() {
                 updateNotification()
             }
         }
-        if (!cameraEnabled && !micEnabled) stopSelf()
-        return START_NOT_STICKY
+        if (!cameraEnabled && !micEnabled) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Keep an approved foreground session eligible for Android's sticky service
+        // recreation. This does not relaunch after force-stop or override OS restrictions.
+        return if (mediaSessionId != null) START_STICKY else START_NOT_STICKY
     }
 
     private fun startAsForeground() {
