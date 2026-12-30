@@ -1,23 +1,41 @@
 # Aplicativo Android — Família Segura
 
-Módulo nativo para Android 10 (API 29) ou superior. Alvo inicial: Samsung Galaxy J6+ (SM-J610G).
+Módulo nativo para Android 10 (API 29) ou superior. Aparelho de teste inicial: Samsung Galaxy J6+ (SM-J610G).
 
-## Recursos nesta versão
-- Pré-visualização da câmera traseira ao vivo, exibida somente na tela do próprio aparelho.
-- Medidor do nível do microfone em tempo real (dBFS); não reproduz, grava ou envia áudio.
-- Permissões de câmera e microfone solicitadas no momento de iniciar cada recurso.
-- Recursos encerrados automaticamente quando o app sai de primeiro plano.
+## Recursos implementados nesta branch
 
-## Limite importante
-Esta versão **não transmite** vídeo ou áudio ao painel web. O painel ainda não possui autenticação de produção, vínculo seguro entre dispositivos, serviço de sinalização WebRTC nem infraestrutura de mídia (STUN/TURN). Não há como produzir uma transmissão remota funcional apenas alterando o APK. Essa etapa exige backend, autenticação, pareamento explícito e testes de conectividade. Não há captura oculta nem contorno de indicadores ou permissões do Android.
+- Login do responsável no Supabase e pareamento do aparelho por convite de uso único.
+- Heartbeat e envio de estado básico do aparelho.
+- Compartilhamento de localização com permissão explícita, serviço em primeiro plano e fila local para sincronizar pontos quando a internet voltar.
+- Solicitação de câmera e microfone iniciada pelo painel e apresentada no Android enquanto o app está aberto.
+- O aparelho pode aceitar ou recusar a solicitação.
+- Controles locais para ativar/desativar câmera e microfone, além de notificação persistente com ação para parar tudo.
+- Infraestrutura de backend para armazenar sinais de negociação WebRTC (SDP/ICE) e endpoint de credenciais ICE no servidor.
+- Implementação inicial de publicação WebRTC nativa no Android após aceite e permissões, com câmera/microfone e sinalização autenticada via Supabase.
+- Painel web com receptor WebRTC e gravação local opcional no computador, iniciada e encerrada manualmente.
+
+## Limite atual — transmissão remota
+
+**A transmissão WebRTC foi implementada no código, mas ainda não está validada em aparelho físico.** A negociação usa as funções de sinalização do Supabase e as credenciais ICE são entregues ao Android pela oferta, sem embutir a chave Metered no APK. A conexão pode falhar por incompatibilidade do aparelho, rede, permissões, configuração de servidor ou detalhes de integração. Não declare o recurso operacional até testar Samsung ↔ navegador em Wi-Fi e dados móveis.
+
+A câmera e o microfone locais não devem ser tratados como transmissão remota. A gravação é opcional no painel web: só começa quando o responsável clica no botão, exibe indicador de gravação e gera um arquivo WebM no computador ao parar. Não há gravação automática nem gravação no Android. Não existe captura oculta nem contorno das permissões ou indicadores do Android.
+
+## Segurança e consentimento
+
+- O painel apenas solicita a sessão; o Samsung precisa aceitar no próprio aparelho.
+- Permissões Android de câmera e microfone continuam obrigatórias.
+- O uso de sensores deve permanecer indicado por notificação visível e pode ser encerrado no próprio aparelho.
+- Não compartilhar credenciais privadas do Metered no APK ou no navegador. A chave de API deve permanecer como variável de ambiente de servidor.
+- Testar sempre em Preview e em aparelho físico antes de qualquer publicação de produção.
 
 ## Gerar APK sem cabo USB
-Cada push que alterar `android/**` inicia o workflow **Build Android APK** em GitHub Actions. Também é possível iniciar manualmente em Actions → Build Android APK → Run workflow.
 
-Quando a execução terminar:
-1. Abra a execução concluída em GitHub → Actions.
-2. Na seção Artifacts, baixe `familia-segura-debug-apk`.
-3. Extraia o ZIP e transfira/abra `app-debug.apk` no Android.
-4. Confirme a instalação. O Android poderá pedir autorização para instalar apps desta fonte.
+Cada push que alterar `android/**` inicia o workflow **Build Android APK** em GitHub Actions.
+
+1. Abra GitHub → Actions → Build Android APK.
+2. Aguarde a execução terminar com sucesso.
+3. Na seção Artifacts, baixe `familia-segura-debug-apk`.
+4. Extraia o ZIP e transfira/abra `app-debug.apk` no Android.
+5. Confirme a instalação. O Android poderá pedir autorização para instalar apps desta fonte.
 
 O artefato de CI é um APK debug, não assinado para distribuição pública estável.

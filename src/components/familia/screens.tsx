@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, Check, ChevronRight, Download, Eye, FileCheck2, Fingerprint, Info, KeyRound, LockKeyhole, Mail, MapPin, Moon, QrCode, ShieldCheck, Smartphone, Sun, Trash2, Users, X } from "lucide-react";
 import { toast } from "sonner";
@@ -7,14 +7,181 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogHeader } from "@/components/ui/dialog";
 import { DEMO_PAIRING_CODE, devices, demoAlerts, plannedFeatures } from "@/lib/family-demo";
+import { createPairingInvite, listFamilyDevices, listFamilyLocations, revokeFamilyDevice, requestDeviceMediaSession, listDeviceMediaSessions, endDeviceMediaSession, writeDeviceMediaSignal, type DeviceMediaSession, type FamilyDevice, type PairingInvite } from "@/lib/family-link-api";
 import { useFamilyDemo } from "./app-shell";
 import { DemoMap } from "./demo-map";
+import { LocationMap } from "./location-map";
 import { DeviceCard } from "./device-card";
+import { RemoteMediaViewer } from "./remote-media-viewer";
 import { EmptyState, PageHeading, SectionHeading, Status, featureIcons } from "./primitives";
 
-export function DevicesScreen() { return <><PageHeading title="Dispositivos da família" description="Dois aparelhos. Um acordo de cuidado e confiança."/><div className="notice"><Info size={19}/><p>O espaço da família tem exatamente dois lugares. Nenhum aparelho está vinculado.</p></div><div className="device-grid">{devices.map((d, i) => <DeviceCard key={d.id} device={d} index={i}/>)}</div><section className="plain-section"><SectionHeading title="O que vem depois do vínculo" subtitle="Recursos dependem de um futuro aplicativo Android e das permissões de cada pessoa."/><FeatureList/></section></>; }
-export function FeatureList() { return <div className="feature-grid">{plannedFeatures.map(f => { const Icon = featureIcons[f.icon]; return <article key={f.id} className="feature-row"><span className="feature-icon"><Icon size={21}/></span><div><div className="feature-title"><h3>{f.title}</h3><Status>Planejado</Status></div><p>{f.description}</p></div></article>; })}</div>; }
-export function MapScreen() { return <><PageHeading title="Mapa da família" description="Presença compartilhada, nunca vigilância escondida." action={<Status kind="demo">Dados fictícios</Status>}/><DemoMap expanded/><div className="notice mt-5"><Info size={19}/><p>Este cenário é uma ilustração sem coordenadas reais. Nenhum marcador representa uma pessoa ou um dispositivo.</p></div><section className="plain-section"><SectionHeading title="Localização compartilhada"/><EmptyState title="Ainda não há localizações" description="Os dois aparelhos aguardam vínculo e consentimento. O GPS e o histórico estão planejados, não ativos." action={<Button variant="outline" asChild><Link to="/vinculo" search={{ device: "galaxy-j6" }}>Conhecer o vínculo <ArrowRight/></Link></Button>}/></section></>; }
+export function DevicesScreen() {
+  const [items, setItems] = useState<FamilyDevice[]>([]);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [revoking, setRevoking] = useState("");
+  const [mediaSessions, setMediaSessions] = useState<Record<string, DeviceMediaSession[]>>({});
+  const [mediaBusy, setMediaBusy] = useState("");
+  async function load(showLoading = true) {
+    if (showLoading) setBusy(true);
+    setError("");
+    try {
+      const linked = await listFamilyDevices();
+      setItems(linked);
+      const results = await Promise.all(linked.filter(d => !d.revoked_at).map(async d => ({ id: d.id, sessions: await listDeviceMediaSessions(d.id).catch(() => []) })));
+      setMediaSessions(Object.fromEntries(results.map(x => [x.id, x.sessions])));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Não foi possível carregar os aparelhos.");
+    } finally {
+      if (showLoading) setBusy(false);
+    }
+  }
+  useEffect(() => { void load(); const timer = window.setInterval(() => void load(false), 15000); return () => window.clearInterval(timer); }, []);
+  async function requestMedia(id: string) {
+    setMediaBusy(id);
+    try { await requestDeviceMediaSession(id); toast.success("Solicitação enviada. Confirme no Samsung para autorizar ou recusar o uso da câmera e do microfone."); await load(); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível enviar a solicitação."); }
+    finally { setMediaBusy(""); }
+  }
+  async function stopMedia(sessionId: string, deviceId: string, status: DeviceMediaSession["status"]) {
+    setMediaBusy(deviceId);
+    try {
+      if (status === "approved" || status === "active") await writeDeviceMediaSignal(sessionId, "hangup", { reason: "owner-ended" });
+      await endDeviceMediaSession(sessionId);
+      toast.success(status === "pending" ? "Solicitação cancelada." : "Solicitação de encerramento enviada ao Samsung.");
+      await load();
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível encerrar a sessão."); }
+    finally { setMediaBusy(""); }
+  }
+  async function revoke(id: string) {
+    if (!window.confirm("Revogar o vínculo deste aparelho? O aparelho perderá a autorização de sincronizar novos dados e iniciar sessões.")) return;
+    setRevoking(id);
+    try { await revokeFamilyDevice(id); toast.success("Vínculo revogado. O registro foi preservado no histórico."); await load(); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível revogar."); }
+    finally { setRevoking(""); }
+  }
+  const activeItems = items.filter(d => !d.revoked_at);
+  const revokedItems = items.filter(d => Boolean(d.revoked_at));
+  const onlineWindowMs = 45 * 60 * 1000;
+  function deviceState(d: FamilyDevice) {
+    if (d.revoked_at) return { label: "Revogado", kind: "demo" as const };
+    if (d.status?.connection_type === "none" && d.last_seen_at && Date.now() - new Date(d.last_seen_at).getTime() <= onlineWindowMs) return { label: "Sem internet", kind: "demo" as const };
+    if (d.last_seen_at && Date.now() - new Date(d.last_seen_at).getTime() <= onlineWindowMs) return { label: "Conectado recentemente", kind: "safe" as const };
+    if (d.last_seen_at) return { label: "Sem sinal recente", kind: "demo" as const };
+    return { label: "Aguardando primeiro sinal", kind: "demo" as const };
+  }
+  function renderDevice(d: FamilyDevice, archived = false) {
+    const status = d.status;
+    const connection = status?.connection_type === "wifi" ? "Wi-Fi" : status?.connection_type === "mobile" ? "Dados móveis" : status?.connection_type === "ethernet" ? "Ethernet" : status?.connection_type === "none" ? "Sem conexão" : "Não informado";
+    const state = deviceState(d);
+    return <article key={d.id} className="device-card">
+      <div className="device-card-top"><span className="device-icon"><Smartphone size={26}/></span><Status kind={state.kind}>{state.label}</Status></div>
+      <h3>{d.device_label || "Android"}</h3>
+      <p>{(d.platform || "android").toUpperCase()} · Vinculado em {new Date(d.linked_at).toLocaleString("pt-BR")}</p>
+      <p>Último sinal: {d.last_seen_at ? new Date(d.last_seen_at).toLocaleString("pt-BR") : "Ainda não recebido"}</p>
+      {archived && <p>Revogado em: {d.revoked_at ? new Date(d.revoked_at).toLocaleString("pt-BR") : "Data não informada"}</p>}
+      <div className="detail-stats">
+        <div><span>Bateria</span><strong>{status?.battery_percent != null ? `${status.battery_percent}%` : "—"}</strong><small>{status ? (status.is_charging ? "Carregando" : "Não carregando") : "Aguardando status"}</small></div>
+        <div><span>Conexão</span><strong>{connection}</strong><small>{status ? `Atualizado ${new Date(status.updated_at).toLocaleString("pt-BR")}` : "Sem leitura recente"}</small></div>
+      </div>
+      {!archived && <div className="mt-4 flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => void requestMedia(d.id)} disabled={mediaBusy === d.id || (mediaSessions[d.id] || []).some(s => ["pending","approved","active"].includes(s.status))}>{mediaBusy === d.id ? "Enviando…" : "Solicitar autorização de câmera + microfone"}</Button>
+        <Button variant="destructive" size="sm" onClick={() => void revoke(d.id)} disabled={revoking === d.id}>{revoking === d.id ? "Revogando…" : "Revogar vínculo"}</Button>
+      </div>}
+      {!archived && (mediaSessions[d.id] || []).slice(0,1).map(s => <div key={s.session_id} className="mt-3 rounded-lg border p-3 text-sm">
+        <strong>Sessão de câmera + microfone</strong>
+        <p className="mt-1">Estado: {({pending:"Aguardando confirmação no Samsung",approved:"Aceita no Samsung — aguardando conexão",active:"Conexão de mídia iniciada",rejected:"Recusada no Samsung",ended:"Encerrada",expired:"Solicitação expirada"} as Record<string,string>)[s.status] || s.status}</p>
+        {["pending","approved","active"].includes(s.status) && <Button className="mt-2" size="sm" variant="outline" onClick={() => void stopMedia(s.session_id,d.id,s.status)} disabled={mediaBusy === d.id}>Encerrar solicitação</Button>}
+      </div>)}
+      {!archived && (mediaSessions[d.id] || []).filter(s => ["approved","active"].includes(s.status)).slice(0,1).map(s => <RemoteMediaViewer key={s.session_id} sessionId={s.session_id}/>)}
+    </article>;
+  }
+  return <>
+    <PageHeading title="Dispositivos da família" description="Estado real dos aparelhos vinculados, com histórico separado para vínculos revogados." action={<Button variant="outline" onClick={() => void load()} disabled={busy}>Atualizar</Button>}/>
+    {error && <div className="notice"><Info size={19}/><p>{error}</p></div>}
+    {busy ? <div className="notice"><Info size={19}/><p>Carregando aparelhos vinculados…</p></div> : <>
+      <div className="summary-grid">
+        <div className="summary-item"><span className="summary-icon"><Smartphone/></span><div><p>Vínculos ativos</p><strong>{activeItems.length} <span>/ 2</span></strong><small>Dispositivos autorizados</small></div></div>
+        <div className="summary-item"><span className="summary-icon summary-blue"><ShieldCheck/></span><div><p>Com sinal recente</p><strong>{activeItems.filter(d => d.last_seen_at && Date.now() - new Date(d.last_seen_at).getTime() <= onlineWindowMs).length}</strong><small>Últimos 45 minutos</small></div></div>
+        <div className="summary-item"><span className="summary-icon summary-coral"><Info/></span><div><p>Vínculos revogados</p><strong>{revokedItems.length}</strong><small>Preservados no histórico</small></div></div>
+      </div>
+      <section className="plain-section"><SectionHeading title="Aparelhos ativos" subtitle="Aparelhos revogados não aparecem nesta lista e não podem iniciar novas sessões."/>
+        {activeItems.length ? <div className="device-grid">{activeItems.map(d => renderDevice(d))}</div> : <EmptyState title="Nenhum aparelho ativo" description="Gere um convite temporário para conectar o Android ao espaço da família." action={<Button asChild><Link to="/vinculo" search={{ device: "galaxy-j6" }}>Vincular aparelho <ArrowRight/></Link></Button>}/>}
+      </section>
+      {revokedItems.length > 0 && <section className="plain-section"><SectionHeading title="Histórico de vínculos revogados" subtitle="Registro preservado para consulta. Esses aparelhos não estão autorizados a sincronizar novos dados."/><div className="device-grid">{revokedItems.map(d => renderDevice(d, true))}</div></section>}
+    </>}
+    <section className="plain-section"><SectionHeading title="Privacidade e sessões" subtitle="Câmera e microfone só podem ser iniciados após confirmação explícita no próprio Samsung."/><p className="helper">A revogação bloqueia novas ações no painel. A aplicação das regras no servidor e no Android deve ser confirmada junto às políticas RPC e ao teste físico; este painel não tenta ativar sensores sem autorização local.</p></section>
+  </>;
+}
+export function FeatureList() { return <div className="feature-grid">{plannedFeatures.map(f => { const Icon = featureIcons[f.icon]; return <article key={f.id} className="feature-row"><span className="feature-icon"><Icon size={21}/></span><div><div className="feature-title"><h3>{f.title}</h3><Status>{f.status}</Status></div><p>{f.description}</p></div></article>; })}</div>; }
+export function MapScreen() {
+  const [locations, setLocations] = useState<import("@/lib/family-link-api").DeviceLocation[]>([]);
+  const [devicesNow, setDevicesNow] = useState<FamilyDevice[]>([]);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [selectedDay, setSelectedDay] = useState("");
+  const [selectedDeviceId, setSelectedDeviceId] = useState("");
+  const dayKey = (value: string) => { const d = new Date(value); const y = d.getFullYear(); const m = String(d.getMonth() + 1).padStart(2, "0"); const day = String(d.getDate()).padStart(2, "0"); return `${y}-${m}-${day}`; };
+  async function load() {
+    setBusy(true);
+    try {
+      const [points, linked] = await Promise.all([listFamilyLocations(), listFamilyDevices()]);
+      setLocations(points);
+      setDevicesNow(linked);
+      setSelectedDeviceId(current => current || linked.find(d => !d.revoked_at)?.id || points[0]?.device_link_id || "");
+      setSelectedDay(current => current || (points[0] ? dayKey(points[0].recorded_at) : ""));
+      setError("");
+    } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível consultar as localizações."); }
+    finally { setBusy(false); }
+  }
+  useEffect(() => { void load(); }, []);
+  const visibleLocations = selectedDeviceId ? locations.filter(p => p.device_link_id === selectedDeviceId) : locations;
+  const days = Array.from(new Set(visibleLocations.map(p => dayKey(p.recorded_at)))).sort().reverse();
+  const dayPoints = visibleLocations.filter(p => dayKey(p.recorded_at) === selectedDay).sort((a,b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
+  const latestByDevice = devicesNow.filter(d => !d.revoked_at).map(d => ({ device: d, point: locations.find(p => p.device_link_id === d.id) ?? null }));
+  const latest = dayPoints[dayPoints.length - 1] ?? null;
+  const handleLivePoints = (fresh: import("@/lib/family-link-api").DeviceLocation[]) => setLocations(current => { const merged = new Map(current.map(point => [point.id, point])); fresh.forEach(point => merged.set(point.id, point)); return Array.from(merged.values()).sort((a,b) => new Date(b.recorded_at).getTime() - new Date(a.recorded_at).getTime()); });
+  const routeStops = dayPoints.length > 1 ? dayPoints.filter((_,i) => i === 0 || i === dayPoints.length-1 || i % Math.max(1,Math.floor(dayPoints.length/9)) === 0).slice(0,10) : [];
+  const routeUrl = routeStops.length > 1 ? `https://www.google.com/maps/dir/?api=1&origin=${routeStops[0].latitude},${routeStops[0].longitude}&destination=${routeStops[routeStops.length-1].latitude},${routeStops[routeStops.length-1].longitude}&waypoints=${routeStops.slice(1,-1).map(p => `${p.latitude},${p.longitude}`).join("|")}&travelmode=driving` : "";
+  return <>
+    <PageHeading title="Mapa e histórico de localização" description="Satélite interativo, trajeto GPS e acompanhamento periódico das posições compartilhadas." action={<Button variant="outline" onClick={() => void load()} disabled={busy}>{busy ? "Atualizando…" : "Atualizar histórico"}</Button>}/>
+    {error && <div className="notice"><Info size={19}/><p>{error}</p></div>}
+    <section className="plain-section">
+      <SectionHeading title="Histórico e acompanhamento" subtitle="Escolha o aparelho e o dia. Ative o acompanhamento ao vivo no mapa para consultar novos pontos sem perder o enquadramento."/>
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="text-sm font-medium" htmlFor="location-day">Dia do percurso</label>
+        <input id="location-day" type="date" value={selectedDay} max={days[0] || undefined} onChange={e => setSelectedDay(e.target.value)} className="rounded-md border bg-background px-3 py-2"/>
+        <label className="text-sm font-medium" htmlFor="location-device">Aparelho</label>
+        <select id="location-device" value={selectedDeviceId} onChange={e => { setSelectedDeviceId(e.target.value); setSelectedDay(""); }} className="rounded-md border bg-background px-3 py-2">
+          <option value="">Todos os aparelhos</option>{devicesNow.filter(d => !d.revoked_at).map(d => <option key={d.id} value={d.id}>{d.device_label || "Android"}</option>)}
+        </select>
+        <span className="text-sm text-muted-foreground">{dayPoints.length} pontos neste dia</span>
+      </div>
+      {busy ? <div className="notice"><Info size={18}/><p>Consultando histórico…</p></div> : days.length === 0 ? <EmptyState title="Ainda não há histórico" description="Ative o compartilhamento de localização no Samsung. Os registros feitos sem internet serão enviados quando houver conexão."/> :
+        dayPoints.length === 0 ? <EmptyState title="Nenhum registro neste dia" description="Escolha uma data que tenha pontos sincronizados."/> : <>
+          <LocationMap points={dayPoints} deviceId={selectedDeviceId} selectedDay={selectedDay} onLivePoints={handleLivePoints}/>
+          <div className="mt-3 flex flex-wrap gap-3">
+            {routeUrl && <a className="text-sm underline" href={routeUrl} target="_blank" rel="noreferrer">Abrir rota aproximada no Google Maps</a>}
+            {latest && <a className="text-sm underline" href={`https://www.openstreetmap.org/?mlat=${latest.latitude}&mlon=${latest.longitude}#map=17/${latest.latitude}/${latest.longitude}`} target="_blank" rel="noreferrer">Ver último ponto no OpenStreetMap</a>}
+          </div>
+          <div className="mt-5 space-y-2">{dayPoints.map((point,index) => <article key={point.id} className="device-card">
+            <div className="flex items-center justify-between gap-3"><strong>{index === 0 ? "Início do registro" : index === dayPoints.length-1 ? "Último registro do dia" : `Ponto ${index+1}`}</strong><span className="text-sm text-muted-foreground">{new Date(point.recorded_at).toLocaleString("pt-BR")}</span></div>
+            <p className="text-sm">{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)} · precisão {point.accuracy_m != null ? `±${Math.round(point.accuracy_m)} m` : "não informada"} · fonte {point.provider || "não informada"}</p>
+          </article>)}</div>
+        </>}
+    </section>
+    <section className="plain-section">
+      <SectionHeading title="Última posição de cada aparelho" subtitle="Dados recebidos do servidor; o horário indica quando o aparelho registrou a posição."/>
+      {latestByDevice.length === 0 ? <EmptyState title="Nenhum aparelho vinculado" description="Vincule um aparelho para iniciar o compartilhamento de localização com consentimento."/> :
+        <div className="device-grid">{latestByDevice.map(({device,point}) => <article className="device-card" key={device.id}>
+          <div className="device-card-top"><span className="device-icon"><MapPin size={24}/></span><Status kind={point ? "safe" : "demo"}>{point ? "Posição recebida" : "Aguardando GPS"}</Status></div>
+          <h3>{device.device_label || "Android"}</h3>
+          {point ? <><p>{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</p><p>Registrada: {new Date(point.recorded_at).toLocaleString("pt-BR")}</p><p>Precisão: {point.accuracy_m != null ? `±${Math.round(point.accuracy_m)} metros` : "Não informada"} · {point.provider || "Fonte não informada"}</p></> : <p>O aparelho ainda não enviou uma localização.</p>}
+        </article>)}</div>}
+    </section>
+    <div className="notice"><Info size={19}/><p>A posição pode ser consultada a cada 15 segundos quando o modo ao vivo está ativo, mas depende do GPS, da internet e da sincronização do Samsung. As imagens de satélite são fotografias aéreas atualizadas periodicamente, não vídeo orbital ao vivo.</p></div>
+  </>;
+}
 export function AlertsScreen() {
   const [samples, setSamples] = useState(true);
   return <><PageHeading title="Alertas da família" description="Avisos relevantes, com transparência em cada detalhe."/><div className="tab-bar"><Button variant={samples ? "secondary" : "ghost"} onClick={() => setSamples(true)}>Exemplos demonstrativos</Button><Button variant={!samples ? "secondary" : "ghost"} onClick={() => setSamples(false)}>Alertas reais <span className="tiny-count">0</span></Button></div>{samples ? <><div className="notice"><Info size={19}/><p>Todos os avisos abaixo são fictícios. Nenhum evento aconteceu e nenhuma notificação foi enviada.</p></div><div className="full-alert-list">{demoAlerts.map(a => { const Icon = featureIcons[a.icon]; return <article key={a.id} className="full-alert"><span className="alert-icon"><Icon size={23}/></span><div><Status kind="demo">Exemplo fictício</Status><h3>{a.title}</h3><p>{a.description}</p></div><span className="planned-label">Planejado</span></article>; })}</div></> : <EmptyState title="Nenhum alerta real" description="Não há dispositivos vinculados ou coleta de dados. As notificações são um recurso planejado."/>}</>;
@@ -24,7 +191,7 @@ export function DeviceScreen({ id }: { id: string }) {
   if (!d) return <><PageHeading title="Dispositivo não encontrado" description="Este aparelho não faz parte dos dois espaços da família."/><Button variant="outline" asChild><Link to="/dispositivos"><ArrowLeft/>Voltar aos aparelhos</Link></Button></>;
   return <><Button variant="link" asChild className="back-link"><Link to="/dispositivos"><ArrowLeft/>Todos os dispositivos</Link></Button><PageHeading eyebrow="DISPOSITIVO DA FAMÍLIA" title={d.name} description={`${d.subtitle} · ${d.system}`} action={<Status>Aguardando vínculo</Status>}/><div className="device-detail-banner"><span className="device-icon"><Smartphone size={30}/></span><div><h2>O cuidado começa com um convite</h2><p>Este aparelho ainda não compartilha dados com sua família.</p></div><Button asChild><Link to="/vinculo" search={{ device: d.id }}>Iniciar vínculo <ArrowRight/></Link></Button></div><div className="detail-stats">{["Localização", "Bateria", "Conexão", "Última atualização"].map(label => <div key={label}><span>{label}</span><strong>—</strong><small>Sem dados</small></div>)}</div><section className="plain-section"><SectionHeading title="Consentimento e permissões"/><div className="consent-empty"><FileCheck2 size={25}/><div><h3>Nenhum consentimento registrado</h3><p>As permissões serão apresentadas no aparelho Android. Esta página não concede acesso ao dispositivo.</p></div><Button variant="outline" asChild><Link to="/privacidade">Ver permissões</Link></Button></div></section><section className="plain-section"><SectionHeading title="Recursos deste aparelho"/><FeatureList/></section></>;
 }
-export function PrivacyScreen() { return <><PageHeading title="Permissões e privacidade" description="Sua família merece cuidado. E o direito de escolher." action={<Status kind="safe"><ShieldCheck size={13}/>Consentimento explícito</Status>}/><div className="privacy-intro"><ShieldCheck size={36}/><div><h2>Nada escondido. Nada sem permissão.</h2><p>O compartilhamento será visível no Android, autorizado por quem usa o aparelho e poderá ser interrompido a qualquer momento. Nenhuma permissão é solicitada por este protótipo.</p></div></div><section className="plain-section"><SectionHeading title="Permissões previstas no Android" subtitle="A disponibilidade varia com a versão e as políticas do sistema. Todos os recursos estão planejados."/><div className="permission-list">{plannedFeatures.map(f => { const Icon = featureIcons[f.icon]; return <article key={f.id}><Icon size={21}/><div><h3>{f.title}</h3><p>{f.permission}</p></div><Status>Planejado</Status></article>; })}</div></section><section className="plain-section"><SectionHeading title="Compromissos de segurança"/><div className="commitments">{[{icon:LockKeyhole,title:"Acesso privado por família",text:"Autenticação por usuário e isolamento entre famílias previstos. Ainda não há contas nem armazenamento conectado."},{icon:Fingerprint,title:"Só o necessário",text:"Minimização dos dados e retenção limitada. Este painel não coleta localização, telemetria ou dados dos aparelhos."},{icon:FileCheck2,title:"Consentimento com registro",text:"Trilha planejada com pessoa, finalidade, permissões, data da autorização e revogação. Nenhum registro real existe agora."},{icon:Eye,title:"Controle nas suas mãos",text:"Exportação e exclusão previstas. Sem acesso secreto a câmera, microfone, chamadas ou mensagens; sem ocultação do aplicativo."}].map(c => <div key={c.title}><c.icon size={22}/><h3>{c.title}</h3><p>{c.text}</p></div>)}</div></section><div className="notice"><Info size={19}/><p>Este produto é um painel web instalável. Não existe aplicativo Android nativo ou integração com recursos do aparelho nesta fase.</p></div></>; }
+export function PrivacyScreen() { return <><PageHeading title="Permissões e privacidade" description="Sua família merece cuidado. E o direito de escolher." action={<Status kind="safe"><ShieldCheck size={13}/>Consentimento explícito</Status>}/><div className="privacy-intro"><ShieldCheck size={36}/><div><h2>Nada escondido. Nada sem permissão.</h2><p>O compartilhamento será visível no Android, autorizado por quem usa o aparelho e poderá ser interrompido a qualquer momento. As permissões sensíveis são solicitadas no Android no momento do uso e podem ser recusadas. A localização e o status do aparelho dependem do vínculo e das autorizações correspondentes.</p></div></div><section className="plain-section"><SectionHeading title="Permissões previstas no Android" subtitle="O status abaixo diferencia recursos já disponíveis daqueles que ainda dependem de desenvolvimento e validação."/><div className="permission-list">{plannedFeatures.map(f => { const Icon = featureIcons[f.icon]; return <article key={f.id}><Icon size={21}/><div><h3>{f.title}</h3><p>{f.permission}</p></div><Status>{f.status}</Status></article>; })}</div></section><section className="plain-section"><SectionHeading title="Compromissos de segurança"/><div className="commitments">{[{icon:LockKeyhole,title:"Acesso privado por família",text:"O painel usa autenticação Supabase e consultas vinculadas ao espaço familiar do responsável. Revogue um aparelho quando não quiser mais compartilhar dados."},{icon:Fingerprint,title:"Só o necessário",text:"O aplicativo envia somente os dados necessários aos recursos ativados, como localização e estado básico do aparelho. Câmera e microfone dependem de aceite por sessão."},{icon:FileCheck2,title:"Consentimento com registro",text:"Cada solicitação de câmera e microfone exige aceite ou recusa no próprio Samsung. O responsável pode encerrar a sessão pelo painel e a pessoa pode pará-la pela notificação do Android."},{icon:Eye,title:"Controle nas suas mãos",text:"Sem captura oculta ou contorno das permissões do Android. A sessão de mídia mantém notificação visível, com ação para parar tudo. A gravação no computador só começa por clique explícito."}].map(c => <div key={c.title}><c.icon size={22}/><h3>{c.title}</h3><p>{c.text}</p></div>)}</div></section><div className="notice"><Info size={19}/><p>O projeto possui painel web e aplicativo Android nativo. A localização, o status do aparelho e o fluxo de consentimento já estão conectados. A mídia WebRTC foi implementada nesta branch e ainda precisa de validação no Samsung físico.</p></div></>; }
 export function FamilyScreen() {
   const { familyName, setFamilyName, dark, toggleTheme } = useFamilyDemo();
   const [name, setName] = useState(familyName);
@@ -35,15 +202,111 @@ export function FamilyScreen() {
 }
 export function PairingScreen({ deviceId }: { deviceId: string }) {
   const device = devices.find(d => d.id === deviceId) ?? devices[0];
-  const [step, setStep] = useState(1);
-  const [consent, setConsent] = useState(false);
-  return <><Button variant="link" asChild className="back-link"><Link to="/dispositivos"><ArrowLeft/>Voltar aos dispositivos</Link></Button><PageHeading eyebrow="JUNTOS, DESDE O PRIMEIRO PASSO" title="Um vínculo de confiança" description={`Conheça o convite para ${device.name}. Nenhum vínculo real será criado.`} action={<Status kind="demo">Demonstração</Status>}/><ol className="stepper" aria-label="Etapas do vínculo">{["Convite", "Consentimento", "Próximos passos"].map((label,i) => <li key={label} className={step >= i + 1 ? "current" : ""}><span>{step > i + 1 ? <Check size={16}/> : i+1}</span>{label}</li>)}</ol><div className="pairing-content">{step === 1 ? <><div className="pairing-copy"><span className="feature-icon"><QrCode size={24}/></span><h2>Um convite, não uma conexão</h2><p>No futuro, as duas pessoas deverão confirmar o vínculo nos próprios aparelhos. Aqui você apenas conhece as etapas.</p><ul className="check-list"><li><Check/>Exatamente dois aparelhos por família</li><li><Check/>Confirmação explícita de cada pessoa</li><li><Check/>Permissões visíveis e revogáveis</li></ul><Button onClick={() => setStep(2)}>Continuar demonstração <ArrowRight/></Button></div><div className="demo-code"><div className="qr-illustration" aria-label="QR ilustrativo inválido e não escaneável"><QrCode size={124} strokeWidth={1}/><div><X size={30}/></div></div><Status kind="demo">QR ilustrativo · não escaneável</Status><p>Código fictício de demonstração</p><strong className="pairing-code">{DEMO_PAIRING_CODE}</strong><small>Não contém credenciais e não vincula aparelhos.</small></div></> : step === 2 ? <div className="consent-step"><ShieldCheck size={38}/><h2>Consentimento é uma escolha informada</h2><p>Na versão Android futura, cada pessoa verá as finalidades e poderá autorizar ou recusar cada permissão no próprio aparelho.</p><div className="notice"><Info size={18}/><p>Não há coleta nem concessão de acesso nesta etapa. O aceite abaixo serve somente para avançar no exemplo.</p></div><label className="consent-checkbox"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)}/><span>Entendi que esta é uma demonstração, não uma autorização real para acessar o aparelho.</span></label><div className="flex gap-3"><Button variant="outline" onClick={() => setStep(1)}><ArrowLeft/>Voltar</Button><Button disabled={!consent} onClick={() => setStep(3)}>Ver próximos passos <ArrowRight/></Button></div></div> : <div className="consent-step"><span className="empty-icon"><Check size={27}/></span><h2>Demonstração concluída</h2><p>{device.name} continua em <strong>Aguardando vínculo</strong>. Nenhum código foi validado, nenhuma permissão foi concedida e nenhum consentimento real foi registrado.</p><div className="next-steps"><h3>Para um vínculo real, ainda será necessário:</h3><p>Aplicativo Android nativo, contas protegidas, validação dos dois aparelhos e registro verificável de consentimento.</p></div><Button asChild><Link to="/dispositivos">Voltar aos dispositivos <ArrowRight/></Link></Button></div>}</div></>;
+  const [invite, setInvite] = useState<PairingInvite | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  async function generateInvite() {
+    setBusy(true); setError(""); setInvite(null); setCopied(false);
+    try { setInvite(await createPairingInvite()); }
+    catch (e) { setError(e instanceof Error ? e.message : "Não foi possível gerar o convite."); }
+    finally { setBusy(false); }
+  }
+  async function copyCode() {
+    if (!invite?.pairing_code) return;
+    try { await navigator.clipboard.writeText(invite.pairing_code); setCopied(true); }
+    catch { setError("Não foi possível copiar automaticamente. Selecione o código e copie manualmente."); }
+  }
+  const expiry = invite ? new Date(invite.expires_at).toLocaleString("pt-BR") : "";
+  return <><Button variant="link" asChild className="back-link"><Link to="/dispositivos"><ArrowLeft/>Voltar aos dispositivos</Link></Button>
+    <PageHeading eyebrow="VÍNCULO COM CONSENTIMENTO" title="Vincular um aparelho" description={`Gere um convite temporário para ${device.name}. O código só poderá ser usado uma vez.`} action={<Status kind="safe">Convite protegido</Status>}/>
+    <div className="pairing-content"><div className="pairing-copy"><span className="feature-icon"><QrCode size={24}/></span><h2>Convite de uso único</h2><p>O código é gerado pelo Supabase, expira em 10 minutos e não concede acesso à câmera, ao microfone ou à localização. A pessoa deverá confirmar o vínculo no próprio Android.</p><ul className="check-list"><li><Check/>Máximo de dois aparelhos ativos</li><li><Check/>Código temporário e de uso único</li><li><Check/>Revogação pelo responsável</li><li><Check/>Sem ativação automática de sensores</li></ul>
+      <Button onClick={generateInvite} disabled={busy}>{busy ? "Gerando convite..." : invite ? "Gerar novo código" : "Gerar código de pareamento"} <ArrowRight/></Button>
+      {error && <div className="login-feedback" role="alert"><Info size={20}/><p>{error}</p></div>}
+    </div><div className="demo-code">{invite ? <><Status kind="safe">Convite real criado</Status><strong className="pairing-code">{invite.pairing_code}</strong><Button variant="outline" onClick={copyCode}>{copied ? <Check/> : <QrCode/>}{copied ? "Código copiado" : "Copiar código"}</Button><p>Válido até: {expiry}</p><small>Compartilhe somente com a pessoa que está com o aparelho. O código será consumido no primeiro resgate.</small></> : <><div className="qr-illustration" aria-label="Convite ainda não gerado"><QrCode size={124} strokeWidth={1}/></div><Status kind="demo">Aguardando geração</Status><p>Nenhum código ativo nesta tela.</p><small>Gere o convite quando estiver pronto para parear o Android.</small></>}</div></div>
+    <div className="notice mt-5"><Info size={19}/><p>Esta etapa registra apenas o vínculo do dispositivo. O compartilhamento de localização já possui fluxo próprio. A solicitação e o aceite no Android precedem a conexão WebRTC. A transmissão e a gravação opcional no computador estão implementadas nesta branch, aguardando validação no aparelho físico.</p></div>
+  </>;
 }
 export function LoginScreen() {
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const accessToken = params.get("access_token");
+    const refreshToken = params.get("refresh_token");
+    if (accessToken && refreshToken) {
+      const finishLogin = async () => {
+        try {
+          const base = String(import.meta.env.VITE_SUPABASE_URL || "").replace(/\/$/, "");
+          const key = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || "");
+          const response = await fetch(`${base}/auth/v1/user`, { headers: { apikey: key, Authorization: `Bearer ${accessToken}` } });
+          if (!response.ok) throw new Error("Não foi possível validar a conta.");
+          const user = await response.json();
+          const expiresIn = Number(params.get("expires_in") || 3600);
+          sessionStorage.setItem("familia-segura-auth-session", JSON.stringify({
+            access_token: accessToken, refresh_token: refreshToken, user,
+            token_type: params.get("token_type") || "bearer",
+            expires_in: expiresIn, expires_at: Math.floor(Date.now() / 1000) + expiresIn,
+          }));
+          window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+          window.location.replace("/");
+        } catch {
+          sessionStorage.removeItem("familia-segura-auth-session");
+          window.location.replace("/login");
+        }
+      };
+      void finishLogin();
+    }
+  }, []);
+
   const [signup, setSignup] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
   const { dark, toggleTheme } = useFamilyDemo();
-  function submit(e: FormEvent<HTMLFormElement>) { e.preventDefault(); e.currentTarget.reset(); setSubmitted(true); }
-  return <div className="login-page"><header><Link to="/" className="login-brand"><span className="brand-mark"><ShieldCheck/></span>Família Segura</Link><Button variant="ghost" size="icon" aria-label={dark ? "Usar tema claro" : "Usar tema escuro"} onClick={toggleTheme}>{dark ? <Sun/> : <Moon/>}</Button></header><main className="login-content"><span className="login-emblem"><ShieldCheck size={39}/></span><Status kind="demo">Acesso demonstrativo</Status><h1>{signup ? "O cuidado começa aqui." : "Seu espaço de confiança."}</h1><p>{signup ? "Crie os primeiros acordos da sua família." : "Bem-vindo ao Família Segura."}</p><div className="login-tabs"><Button variant={!signup ? "secondary" : "ghost"} onClick={() => { setSignup(false); setSubmitted(false); }}>Entrar</Button><Button variant={signup ? "secondary" : "ghost"} onClick={() => { setSignup(true); setSubmitted(false); }}>Criar conta</Button></div>{submitted ? <div className="login-feedback" role="status"><Info size={28}/><h2>{signup ? "Nenhuma conta foi criada" : "Nenhum acesso foi autenticado"}</h2><p>A autenticação não está configurada. Os dados preenchidos não foram enviados nem armazenados.</p><Button asChild><Link to="/">Explorar demonstração <ArrowRight/></Link></Button><Button variant="link" onClick={() => setSubmitted(false)}>Voltar ao formulário</Button></div> : <form onSubmit={submit}>{signup && <label>Nome do responsável<Input name="name" autoComplete="name" placeholder="Como podemos chamar você?" required maxLength={80}/></label>}<label>E-mail<div className="input-icon"><Mail size={17}/><Input name="email" type="email" autoComplete="email" placeholder="seu@email.com" required/></div></label><label>Senha<div className="input-icon"><KeyRound size={17}/><Input name="password" type={showPassword ? "text" : "password"} autoComplete={signup ? "new-password" : "current-password"} minLength={8} placeholder="Pelo menos 8 caracteres" required/><Button variant="ghost" size="icon" type="button" aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"} onClick={() => setShowPassword(!showPassword)}><Eye/></Button></div></label>{signup && <label className="consent-checkbox"><input type="checkbox" required/><span>Entendi que este é um formulário demonstrativo e nenhuma conta real será criada.</span></label>}<Button className="w-full" type="submit">{signup ? "Simular cadastro" : "Simular entrada"}<ArrowRight/></Button><p className="helper login-disclaimer">Sem autenticação configurada. Não use sua senha real.</p></form>}<div className="login-divider"><span>ou conheça o painel</span></div><Button variant="outline" className="w-full" asChild><Link to="/">Explorar sem criar conta <ArrowRight/></Link></Button><p className="login-privacy"><LockKeyhole size={14}/>Privacidade desde o primeiro passo.</p><Link className="privacy-text-link" to="/privacidade">Permissões e privacidade</Link></main><footer>Painel web instalável · sem aplicativo Android nativo</footer></div>;
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setMessage("");
+    const form = new FormData(e.currentTarget);
+    const email = String(form.get("email") || "").trim().toLowerCase();
+    const password = String(form.get("password") || "");
+    const name = String(form.get("name") || "").trim();
+    const url = import.meta.env.VITE_SUPABASE_URL;
+    const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+    if (!url || !key) {
+      setMessage("A conexão com o Supabase ainda não está configurada. Confira VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY no Vercel.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const baseUrl = url.endsWith("/") ? url.slice(0, -1) : url;
+      const redirect = `${window.location.origin}/login`;
+      const endpoint = signup
+        ? `/auth/v1/signup?redirect_to=${encodeURIComponent(redirect)}`
+        : "/auth/v1/token?grant_type=password";
+      const response = await fetch(`${baseUrl}${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: key },
+        body: JSON.stringify(signup ? { email, password, data: { full_name: name } } : { email, password }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = data.msg || data.message || data.error_description || data.error || "Não foi possível concluir a solicitação.";
+        throw new Error(detail);
+      }
+      if (signup && !data.access_token) {
+        setMessage("Cadastro enviado! Verifique seu e-mail para confirmar a conta. Depois volte aqui e entre.");
+      } else if (data.access_token) {
+        sessionStorage.setItem("familia-segura-auth-session", JSON.stringify(data));
+        window.location.assign("/");
+      } else {
+        setMessage("Resposta inesperada do serviço de autenticação. Tente novamente.");
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Falha ao conectar com o serviço. Confira sua internet e tente novamente.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="login-page"><header><Link to="/" className="login-brand"><span className="brand-mark"><ShieldCheck/></span>Família Segura</Link><Button variant="ghost" size="icon" aria-label={dark ? "Usar tema claro" : "Usar tema escuro"} onClick={toggleTheme}>{dark ? <Sun/> : <Moon/>}</Button></header><main className="login-content"><span className="login-emblem"><ShieldCheck size={39}/></span><Status kind="safe">Acesso protegido</Status><h1>{signup ? "O cuidado começa aqui." : "Seu espaço de confiança."}</h1><p>{signup ? "Crie a conta responsável pela sua família." : "Entre para acessar seu espaço familiar."}</p><div className="login-tabs"><Button variant={!signup ? "secondary" : "ghost"} onClick={() => { setSignup(false); setMessage(""); }}>Entrar</Button><Button variant={signup ? "secondary" : "ghost"} onClick={() => { setSignup(true); setMessage(""); }}>Criar conta</Button></div><form onSubmit={submit}>{signup && <label>Nome do responsável<Input name="name" autoComplete="name" placeholder="Como podemos chamar você?" required maxLength={80}/></label>}<label>E-mail<div className="input-icon"><Mail size={17}/><Input name="email" type="email" autoComplete="email" placeholder="seu@email.com" required/></div></label><label>Senha<div className="input-icon"><KeyRound size={17}/><Input name="password" type={showPassword ? "text" : "password"} autoComplete={signup ? "new-password" : "current-password"} minLength={8} placeholder="Pelo menos 8 caracteres" required/><Button variant="ghost" size="icon" type="button" aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"} onClick={() => setShowPassword(!showPassword)}><Eye/></Button></div></label>{signup && <label className="consent-checkbox"><input type="checkbox" required/><span>Concordo em criar uma conta e aceito os termos de uso e a política de privacidade.</span></label>}<Button className="w-full" type="submit" disabled={busy}>{busy ? "Aguarde..." : signup ? "Criar minha conta" : "Entrar"}<ArrowRight/></Button>{message && <div className="login-feedback" role="alert"><Info size={22}/><p>{message}</p></div>}<p className="helper login-disclaimer">Sua senha é enviada diretamente ao Supabase por conexão segura. Nunca compartilhe sua senha.</p></form><div className="login-divider"><span>privacidade e segurança</span></div><Button variant="outline" className="w-full" asChild><Link to="/privacidade">Conhecer as permissões <ArrowRight/></Link></Button><p className="login-privacy"><LockKeyhole size={14}/>Acesso individual e protegido.</p></main><footer>Painel web Família Segura</footer></div>;
 }

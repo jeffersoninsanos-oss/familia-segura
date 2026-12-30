@@ -1,4 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { MapScreen } from "@/components/familia/screens";
+import { LocationMapScreen } from "@/components/familia/location-map-screen";
 import { pageHead } from "@/lib/page-head";
-export const Route = createFileRoute("/mapa")({ head: () => pageHead("Mapa da família", "Mapa demonstrativo fictício, sem localização real de pessoas ou aparelhos."), component: MapScreen });
+export const Route = createFileRoute("/mapa")({ head: () => pageHead("Mapa da família", "Histórico de localização GPS com filtros, mapa de ruas e reprodução do trajeto."), component: LocationMapScreen });
