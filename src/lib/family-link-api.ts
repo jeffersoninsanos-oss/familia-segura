@@ -132,6 +132,15 @@ export type DeviceLocation = {
   recorded_at: string;
   received_at: string;
 };
+export async function listFamilyLocationsSince(since: string): Promise<DeviceLocation[]> {
+  const devices = await listFamilyDevices();
+  const activeIds = devices.filter(d => !d.revoked_at).map(d => d.id);
+  if (activeIds.length === 0) return [];
+  const encodedSince = encodeURIComponent(since);
+  const rows = await request(`/rest/v1/family_device_locations_v2?select=id,device_link_id,latitude,longitude,accuracy_m,provider,recorded_at,received_at&device_link_id=in.(${activeIds.join(",")})&recorded_at=gt.${encodedSince}&order=recorded_at.asc&limit=1000`);
+  return Array.isArray(rows) ? rows as DeviceLocation[] : [];
+}
+
 export async function listFamilyLocations(): Promise<DeviceLocation[]> {
   const devices = await listFamilyDevices();
   const activeIds = devices.filter(d => !d.revoked_at).map(d => d.id);
