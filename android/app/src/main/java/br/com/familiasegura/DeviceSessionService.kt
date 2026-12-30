@@ -34,6 +34,7 @@ class DeviceSessionService : LifecycleService() {
         const val ACTION_STOP_CAMERA = "br.com.familiasegura.STOP_CAMERA"
         const val ACTION_STOP_MIC = "br.com.familiasegura.STOP_MIC"
         const val ACTION_STOP_ALL = "br.com.familiasegura.STOP_ALL"
+        const val ACTION_RECOVER_CAMERA = "br.com.familiasegura.RECOVER_CAMERA"
         const val EXTRA_CAMERA = "camera_enabled"
         const val EXTRA_MIC = "microphone_enabled"
         const val EXTRA_MEDIA_SESSION_ID = "media_session_id"
@@ -70,10 +71,21 @@ class DeviceSessionService : LifecycleService() {
             ACTION_STOP_CAMERA -> stopCamera()
             ACTION_STOP_MIC -> stopMicrophone()
             ACTION_STOP_ALL -> { stopCamera(); stopMicrophone(); stopSelf(); return START_NOT_STICKY }
+            ACTION_RECOVER_CAMERA -> {
+                if (mediaSessionId != null && cameraEnabled && hasPermission(Manifest.permission.CAMERA)) {
+                    webRtc?.recoverCamera()
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putString("media_status", "Aplicativo retomado; recuperando vídeo na sessão já autorizada.").apply()
+                    updateNotification()
+                }
+            }
             ACTION_START -> {
                 cameraEnabled = intent.getBooleanExtra(EXTRA_CAMERA, false)
                 micEnabled = intent.getBooleanExtra(EXTRA_MIC, false)
                 mediaSessionId = intent.getStringExtra(EXTRA_MEDIA_SESSION_ID)
+                if (mediaSessionId != null) {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("approved_media_session_id", mediaSessionId).apply()
+                }
                 if (!cameraEnabled && !micEnabled) { stopSelf(); return START_NOT_STICKY }
                 if (cameraEnabled && !hasPermission(Manifest.permission.CAMERA)) {
                     stopSelf(); return START_NOT_STICKY
@@ -286,6 +298,7 @@ class DeviceSessionService : LifecycleService() {
         releaseSessionWakeLock()
         val sessionId = mediaSessionId
         mediaSessionId = null
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("approved_media_session_id").apply()
         if (sessionId != null) {
             Thread {
                 try {
