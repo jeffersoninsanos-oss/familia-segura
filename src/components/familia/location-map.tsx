@@ -27,6 +27,9 @@ export function LocationMap({ points, deviceId, selectedDay, onLivePoints }: Pro
   const [live, setLive] = useState(false);
   const [lastSync, setLastSync] = useState<Date | null>(null);
   const [mapError, setMapError] = useState("");
+  const [mapReady, setMapReady] = useState(false);
+  const onLivePointsRef = useRef(onLivePoints);
+  useEffect(() => { onLivePointsRef.current = onLivePoints; }, [onLivePoints]);
   const [playing, setPlaying] = useState(false);
   const [playIndex, setPlayIndex] = useState(0);
   const ordered = useMemo(() => [...points].sort((a,b) => new Date(a.recorded_at).getTime()-new Date(b.recorded_at).getTime()), [points]);
@@ -40,13 +43,13 @@ export function LocationMap({ points, deviceId, selectedDay, onLivePoints }: Pro
       map.current = instance;
       L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics" }).addTo(instance);
       layer.current = L.layerGroup().addTo(instance);
-      instance.whenReady(() => instance.invalidateSize());
+      instance.whenReady(() => { instance.invalidateSize(); setMapReady(true); });
     }).catch(e => setMapError(e instanceof Error ? e.message : "Erro ao abrir o mapa."));
     return () => { cancelled = true; if (map.current) { map.current.remove(); map.current = null; } };
   }, []);
 
   useEffect(() => {
-    if (!map.current || !window.L) return;
+    if (!map.current || !window.L || !mapReady) return;
     const L = window.L;
     if (layer.current) layer.current.remove();
     const group = L.layerGroup();
@@ -54,7 +57,7 @@ export function LocationMap({ points, deviceId, selectedDay, onLivePoints }: Pro
     imagery.addTo(map.current);
     if (mode === "hybrid") L.tileLayer("https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png", { maxZoom: 19, attribution: "© OpenStreetMap © CARTO", pane: "overlayPane" }).addTo(map.current);
     layer.current = group;
-  }, [mode]);
+  }, [mode, mapReady]);
 
   useEffect(() => {
     if (!map.current || !window.L) return;
@@ -69,16 +72,16 @@ export function LocationMap({ points, deviceId, selectedDay, onLivePoints }: Pro
     if (shown.length > 1) markers.current.push(L.circleMarker([last.latitude,last.longitude], { radius: 9, color: "#fff", weight: 2, fillColor: "#ef4444", fillOpacity: 1 }).bindPopup("Último ponto · " + new Date(last.recorded_at).toLocaleString("pt-BR") + "<br>Precisão: " + (last.accuracy_m == null ? "não informada" : "±" + Math.round(last.accuracy_m) + " m")).addTo(map.current));
     if (!live && !playing) map.current.fitBounds(route.current.getBounds(), { padding: [36,36], maxZoom: 17 });
     else map.current.panTo([last.latitude,last.longitude], { animate: true });
-  }, [ordered, live, playing, playIndex]);
+  }, [ordered, live, playing, playIndex, mapReady]);
 
   useEffect(() => {
     if (!live) return;
     let active = true;
-    const refresh = async () => { try { const fresh = await listFamilyLocations(); if (!active) return; onLivePoints?.(fresh); setLastSync(new Date()); } catch { /* preserve last good position */ } };
+    const refresh = async () => { try { const fresh = await listFamilyLocations(); if (!active) return; onLivePointsRef.current?.(fresh); setLastSync(new Date()); } catch { /* preserve last good position */ } };
     void refresh();
     const timer = window.setInterval(() => void refresh(), 15000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [live, onLivePoints]);
+  }, [live]);
 
   useEffect(() => {
     if (!playing) return;
