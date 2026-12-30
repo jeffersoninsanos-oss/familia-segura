@@ -178,6 +178,13 @@ class DeviceWebRtcSession(
                     try { capturer.stopCapture() } catch (_: Exception) {}
                     if (!closed.get()) capturer.startCapture(640, 480, 20)
                 }
+                // If no first frame arrives, allow a bounded retry instead of remaining stuck.
+                recoveryExecutor.schedule({
+                    if (!closed.get() && recoveryAttempts.get() == attempt && recovering.get()) {
+                        recovering.set(false)
+                        scheduleCameraRecovery()
+                    }
+                }, 5, TimeUnit.SECONDS)
             } catch (e: Exception) {
                 onState("Ainda não foi possível recuperar a câmera: " + (e.message ?: "aguardando o Android"))
                 recovering.set(false)
@@ -189,6 +196,7 @@ class DeviceWebRtcSession(
     /** Reattempts capture inside the already-approved session; it never requests permissions. */
     fun recoverCamera() {
         if (closed.get()) return
+        recoveryAttempts.set(0)
         onState("Retomada do aplicativo detectada. Verificando a câmera…")
         scheduleCameraRecovery()
     }
