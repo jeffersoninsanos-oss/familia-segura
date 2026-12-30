@@ -25,6 +25,7 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
   useEffect(() => {
     let cancelled = false;
     let offerSent = false;
+    let offerInFlight = false;
     let reconnectTimer: number | null = null;
     let reconnecting = false;
     let reconnectAttempts = 0;
@@ -55,6 +56,8 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
             reconnecting = true;
             try {
               setStatus("Internet oscilou. Tentando reconectar automaticamente…");
+              // Hold ICE candidates until the matching restart offer is stored first.
+              offerInFlight = true;
               pc.restartIce();
               const restartOffer = await pc.createOffer({ iceRestart: true });
               await pc.setLocalDescription(restartOffer);
@@ -64,9 +67,15 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
                 iceServers,
                 iceRestart: true,
               });
+              offerInFlight = false;
+              for (const candidate of queuedIceRef.current.splice(0)) {
+                await writeDeviceMediaSignal(sessionId, "ice", candidate as Record<string, unknown>);
+              }
               reconnectAttempts += 1;
               setStatus("Reconexão solicitada. Aguardando o Samsung restabelecer a mídia…");
             } catch (e) {
+              offerInFlight = false;
+              queuedIceRef.current = [];
               reconnectAttempts += 1;
               setError(e instanceof Error ? e.message : "Falha ao tentar reconectar.");
               scheduleIceRestart(Math.min(30000, Math.max(3000, 2000 * reconnectAttempts)));
@@ -74,6 +83,11 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
               reconnecting = false;
             }
           }, delayMs);
+        };
+        pc.oniceconnectionstatechange = () => {
+          const iceState = pc.iceConnectionState;
+          if (iceState === "failed") scheduleIceRestart(500);
+          else if (iceState === "disconnected") scheduleIceRestart(2500);
         };
         pc.onconnectionstatechange = () => {
           const state = pc.connectionState;
@@ -93,9 +107,10 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
         pc.onicecandidate = (event) => {
           if (!event.candidate) return;
           const candidate = event.candidate.toJSON();
-          if (!offerSent) queuedIceRef.current.push(candidate);
+          if (!offerSent || offerInFlight) queuedIceRef.current.push(candidate);
           else void writeDeviceMediaSignal(sessionId, "ice", candidate).catch((e) => setError(e instanceof Error ? e.message : "Falha ao enviar ICE."));
         };
+        offerInFlight = true;
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         await writeDeviceMediaSignal(sessionId, "offer", {
@@ -104,6 +119,7 @@ export function RemoteMediaViewer({ sessionId, onClose }: Props) {
           iceServers,
         });
         offerSent = true;
+        offerInFlight = false;
         for (const candidate of queuedIceRef.current.splice(0)) {
           await writeDeviceMediaSignal(sessionId, "ice", candidate as Record<string, unknown>);
         }
