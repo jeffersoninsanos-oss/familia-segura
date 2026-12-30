@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
         root.addView(section("Histórico salvo neste aparelho"))
         root.addView(label("Os pontos GPS ficam guardados no celular mesmo depois de enviados ao painel. O histórico pode ser consultado sem internet."))
         root.addView(button("Consultar histórico GPS local") { showLocalLocationHistory() })
+        root.addView(button("Abrir mapa offline de Cotia") { startActivity(Intent(this, CotiaMapActivity::class.java)) })
         root.addView(section("Recursos locais autorizados"))
         root.addView(label("Câmera e microfone só são usados após aceitar uma solicitação no celular e conceder as permissões do Android. Uma notificação permanente mostra a sessão e permite pará-la."))
         cameraButton = button("Ativar câmera") { toggleCamera() }; root.addView(cameraButton)
