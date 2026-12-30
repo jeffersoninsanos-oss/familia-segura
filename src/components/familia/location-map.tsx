@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { listFamilyLocations, type DeviceLocation } from "@/lib/family-link-api";
+import { listFamilyLocationsSince, type DeviceLocation } from "@/lib/family-link-api";
 import { Button } from "@/components/ui/button";
 
 declare global { interface Window { L?: any } }
@@ -23,6 +23,7 @@ export function LocationMap({ points, deviceId, selectedDay, onLivePoints }: Pro
   const route = useRef<any>(null);
   const markers = useRef<any[]>([]);
   const layer = useRef<any>(null);
+  const tileLayers = useRef<any[]>([]);
   const [mode, setMode] = useState<"satellite"|"hybrid"|"street">("satellite");
   const [live, setLive] = useState(false);
   const [lastSync, setLastSync] = useState<Date | null>(null);
@@ -41,7 +42,6 @@ export function LocationMap({ points, deviceId, selectedDay, onLivePoints }: Pro
       const L = window.L;
       const instance = L.map(element.current, { zoomControl: true, preferCanvas: true }).setView([-23.60,-46.92], 13);
       map.current = instance;
-      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics" }).addTo(instance);
       layer.current = L.layerGroup().addTo(instance);
       instance.whenReady(() => { instance.invalidateSize(); setMapReady(true); });
     }).catch(e => setMapError(e instanceof Error ? e.message : "Erro ao abrir o mapa."));
@@ -51,12 +51,11 @@ export function LocationMap({ points, deviceId, selectedDay, onLivePoints }: Pro
   useEffect(() => {
     if (!map.current || !window.L || !mapReady) return;
     const L = window.L;
-    if (layer.current) layer.current.remove();
-    const group = L.layerGroup();
-    const imagery = L.tileLayer(mode === "street" ? "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" : "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: mode === "street" ? "© OpenStreetMap contributors" : "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics" });
-    imagery.addTo(map.current);
-    if (mode === "hybrid") L.tileLayer("https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png", { maxZoom: 19, attribution: "© OpenStreetMap © CARTO", pane: "overlayPane" }).addTo(map.current);
-    layer.current = group;
+    tileLayers.current.forEach(item => item.remove());
+    tileLayers.current = [];
+    const imagery = L.tileLayer(mode === "street" ? "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" : "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: mode === "street" ? "© OpenStreetMap contributors" : "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics" }).addTo(map.current);
+    tileLayers.current.push(imagery);
+    if (mode === "hybrid") tileLayers.current.push(L.tileLayer("https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png", { maxZoom: 19, attribution: "© OpenStreetMap © CARTO" }).addTo(map.current));
   }, [mode, mapReady]);
 
   useEffect(() => {
@@ -77,11 +76,11 @@ export function LocationMap({ points, deviceId, selectedDay, onLivePoints }: Pro
   useEffect(() => {
     if (!live) return;
     let active = true;
-    const refresh = async () => { try { const fresh = await listFamilyLocations(); if (!active) return; onLivePointsRef.current?.(fresh); setLastSync(new Date()); } catch { /* preserve last good position */ } };
+    const refresh = async () => { try { const newest = ordered[ordered.length - 1]?.recorded_at || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(); const fresh = await listFamilyLocationsSince(newest); if (!active) return; if (fresh.length) onLivePointsRef.current?.(fresh); setLastSync(new Date()); } catch { /* preserve last good position */ } };
     void refresh();
     const timer = window.setInterval(() => void refresh(), 15000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [live]);
+  }, [live, ordered]);
 
   useEffect(() => {
     if (!playing) return;
