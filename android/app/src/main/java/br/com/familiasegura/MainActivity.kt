@@ -102,6 +102,9 @@ class MainActivity : ComponentActivity() {
         root.addView(section("Localização do aparelho"))
         root.addView(label("Com sua autorização, o compartilhamento visível registra a posição pelo GPS, guarda pontos sem internet e sincroniza quando a conexão voltar. O serviço pode ser interrompido a qualquer momento."))
         locationButton = button(if (prefs.getBoolean("location_tracking_enabled", false)) "Parar compartilhamento de localização" else "Iniciar compartilhamento de localização") { toggleLocationTracking() }; root.addView(locationButton)
+        root.addView(section("Histórico salvo neste aparelho"))
+        root.addView(label("Os pontos GPS ficam guardados no celular mesmo depois de enviados ao painel. O histórico pode ser consultado sem internet."))
+        root.addView(button("Consultar histórico GPS local") { showLocalLocationHistory() })
         root.addView(section("Recursos locais autorizados"))
         root.addView(label("Câmera e microfone só são usados após aceitar uma solicitação no celular e conceder as permissões do Android. Uma notificação permanente mostra a sessão e permite pará-la."))
         cameraButton = button("Ativar câmera") { toggleCamera() }; root.addView(cameraButton)
@@ -305,6 +308,32 @@ class MainActivity : ComponentActivity() {
                         .put("p_device_secret", deviceSecret).put("p_state", "ended"), null)
             } catch (_: Exception) { }
         }
+    }
+
+    private fun showLocalLocationHistory() {
+        val historyPrefs = getSharedPreferences("location_history", MODE_PRIVATE)
+        val points = try { JSONArray(historyPrefs.getString("points", "[]")) } catch (_: Exception) { JSONArray() }
+        if (points.length() == 0) {
+            AlertDialog.Builder(this).setTitle("Histórico GPS")
+                .setMessage("Ainda não há pontos gravados. Inicie o compartilhamento autorizado de localização para começar a registrar.")
+                .setPositiveButton("Fechar", null).show()
+            return
+        }
+        val lines = ArrayList<String>()
+        val start = maxOf(0, points.length() - 100)
+        for (i in points.length() - 1 downTo start) {
+            val p = points.optJSONObject(i) ?: continue
+            val time = p.optString("recorded_at")
+            val lat = p.optDouble("latitude")
+            val lon = p.optDouble("longitude")
+            val accuracy = p.optDouble("accuracy_m", -1.0)
+            val accuracyText = if (accuracy >= 0) "${accuracy.toInt()} m" else "não informada"
+            lines.add("$time\n$lat, $lon  |  precisão: $accuracyText")
+        }
+        val message = "Total armazenado neste aparelho: ${points.length()} pontos. Exibindo os 100 mais recentes.\n\n" + lines.joinToString("\n\n")
+        AlertDialog.Builder(this).setTitle("Histórico GPS local")
+            .setMessage(message).setPositiveButton("Fechar", null)
+            .setNeutralButton("Atualizar") { _, _ -> showLocalLocationHistory() }.show()
     }
 
     private fun toggleLocationTracking() {
