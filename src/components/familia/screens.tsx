@@ -119,11 +119,13 @@ export function MapScreen() {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [selectedDay, setSelectedDay] = useState("");
+  const [selectedDeviceId, setSelectedDeviceId] = useState("");
   async function load() {
     try {
       const [points, linked] = await Promise.all([listFamilyLocations(), listFamilyDevices()]);
       setLocations(points);
       setDevicesNow(linked);
+      setSelectedDeviceId(current => current || linked.find(d => !d.revoked_at)?.id || points[0]?.device_link_id || "");
       setError("");
       if (!selectedDay && points.length) setSelectedDay(dayKey(points[0].recorded_at));
     } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível consultar as localizações."); }
@@ -135,8 +137,9 @@ export function MapScreen() {
     return () => window.clearInterval(timer);
   }, []);
   const dayKey = (value: string) => { const d = new Date(value); const y = d.getFullYear(); const m = String(d.getMonth() + 1).padStart(2, "0"); const day = String(d.getDate()).padStart(2, "0"); return `${y}-${m}-${day}`; };
-  const days = Array.from(new Set(locations.map(p => dayKey(p.recorded_at)))).sort().reverse();
-  const dayPoints = locations.filter(p => dayKey(p.recorded_at) === selectedDay).sort((a,b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
+  const visibleLocations = selectedDeviceId ? locations.filter(p => p.device_link_id === selectedDeviceId) : locations;
+  const days = Array.from(new Set(visibleLocations.map(p => dayKey(p.recorded_at)))).sort().reverse();
+  const dayPoints = visibleLocations.filter(p => dayKey(p.recorded_at) === selectedDay).sort((a,b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
   const latestByDevice = devicesNow.filter(d => !d.revoked_at).map(d => ({
     device: d,
     point: locations.find(p => p.device_link_id === d.id) ?? null,
@@ -156,7 +159,7 @@ export function MapScreen() {
       <div className="flex flex-wrap items-center gap-3">
         <label className="text-sm font-medium" htmlFor="location-day">Dia do percurso</label>
         <input id="location-day" type="date" value={selectedDay} max={days[0] || undefined} onChange={e => setSelectedDay(e.target.value)} className="rounded-md border bg-background px-3 py-2"/>
-        <span className="text-sm text-muted-foreground">{dayPoints.length} pontos registrados</span>
+        <label className="text-sm font-medium" htmlFor="location-device">Aparelho</label><select id="location-device" value={selectedDeviceId} onChange={e => { setSelectedDeviceId(e.target.value); setSelectedDay(""); }} className="rounded-md border bg-background px-3 py-2"><option value="">Todos os aparelhos</option>{devicesNow.filter(d => !d.revoked_at).map(d => <option key={d.id} value={d.id}>{d.device_label || "Android"}</option>)}</select><span className="text-sm text-muted-foreground">{dayPoints.length} pontos registrados</span>
       </div>
       {busy ? <div className="notice"><Info size={18}/><p>Consultando histórico…</p></div> : days.length === 0 ? <EmptyState title="Ainda não há histórico" description="Ative o compartilhamento de localização no Samsung. Os registros feitos sem internet serão enviados quando houver conexão."/> :
         dayPoints.length === 0 ? <EmptyState title="Nenhum registro neste dia" description="Escolha uma data que tenha pontos sincronizados."/> : <>
