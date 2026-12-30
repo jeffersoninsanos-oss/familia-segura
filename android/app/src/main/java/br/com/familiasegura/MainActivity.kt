@@ -484,6 +484,15 @@ class MainActivity : ComponentActivity() {
                     refresh()
                 }
             }
+            // If an already-approved remote media session is still active, ask the
+            // foreground service to recover its camera capture after unlock/resume.
+            // This does not create a new session or request permissions again.
+            if (!prefs.getString("approved_media_session_id", null).isNullOrBlank()) {
+                try {
+                    startService(Intent(this, DeviceSessionService::class.java)
+                        .setAction(DeviceSessionService.ACTION_RECOVER_CAMERA))
+                } catch (_: Exception) { }
+            }
             if(!secret("device_secret").isNullOrBlank()) {
                 heartbeat()
                 mediaPollHandler.removeCallbacks(mediaPollRunnable)
