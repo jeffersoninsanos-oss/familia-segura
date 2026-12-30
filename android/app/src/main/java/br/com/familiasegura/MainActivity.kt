@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
             val uid = data.optJSONObject("user")?.optString("id").orEmpty()
             if (access.isBlank() || uid.isBlank()) throw Exception("Login sem sessão válida.")
             save("auth_access_token", access); save("auth_user_id", uid)
-            password.setText("")
+            runOnUiThread { password.setText("") }
             "Login realizado. Agora você pode vincular o celular."
         }
     }
@@ -165,7 +165,7 @@ class MainActivity : ComponentActivity() {
             save("device_secret",deviceSecret)
             save("device_link_id",row?.optString("device_link_id").orEmpty())
             DeviceHeartbeatWorker.schedule(this)
-            code.setText("")
+            runOnUiThread { code.setText("") }
             "Celular vinculado com sucesso ao painel."
         }
     }
