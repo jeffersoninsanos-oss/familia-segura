@@ -139,6 +139,7 @@ export function MapScreen() {
   const dayKey = (value: string) => { const d = new Date(value); const y = d.getFullYear(); const m = String(d.getMonth() + 1).padStart(2, "0"); const day = String(d.getDate()).padStart(2, "0"); return `${y}-${m}-${day}`; };
   const visibleLocations = selectedDeviceId ? locations.filter(p => p.device_link_id === selectedDeviceId) : locations;
   const days = Array.from(new Set(visibleLocations.map(p => dayKey(p.recorded_at)))).sort().reverse();
+  useEffect(() => { if (days.length > 0 && !days.includes(selectedDay)) setSelectedDay(days[0]); }, [selectedDeviceId, locations, selectedDay]);
   const dayPoints = visibleLocations.filter(p => dayKey(p.recorded_at) === selectedDay).sort((a,b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
   const latestByDevice = devicesNow.filter(d => !d.revoked_at).map(d => ({
     device: d,
