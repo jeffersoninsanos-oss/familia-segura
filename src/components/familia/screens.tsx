@@ -121,6 +121,7 @@ export function MapScreen() {
   const [selectedDay, setSelectedDay] = useState("");
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
   async function load() {
+    setBusy(true);
     try {
       const [points, linked] = await Promise.all([listFamilyLocations(), listFamilyDevices()]);
       setLocations(points);
@@ -131,11 +132,7 @@ export function MapScreen() {
     } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível consultar as localizações."); }
     finally { setBusy(false); }
   }
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 30000);
-    return () => window.clearInterval(timer);
-  }, []);
+  useEffect(() => { void load(); }, []);
   const dayKey = (value: string) => { const d = new Date(value); const y = d.getFullYear(); const m = String(d.getMonth() + 1).padStart(2, "0"); const day = String(d.getDate()).padStart(2, "0"); return `${y}-${m}-${day}`; };
   const visibleLocations = selectedDeviceId ? locations.filter(p => p.device_link_id === selectedDeviceId) : locations;
   const days = Array.from(new Set(visibleLocations.map(p => dayKey(p.recorded_at)))).sort().reverse();
@@ -149,11 +146,14 @@ export function MapScreen() {
   const mapUrl = latest
     ? `https://www.openstreetmap.org/export/embed.html?bbox=${latest.longitude - 0.025}%2C${latest.latitude - 0.018}%2C${latest.longitude + 0.025}%2C${latest.latitude + 0.018}&layer=mapnik&marker=${latest.latitude}%2C${latest.longitude}`
     : "https://www.openstreetmap.org/export/embed.html?bbox=-46.98%2C-23.72%2C-46.85%2C-23.58&layer=mapnik";
-  const routeUrl = dayPoints.length > 1
-    ? `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=${dayPoints.filter((_,i) => i === 0 || i === dayPoints.length-1 || i % Math.max(1,Math.floor(dayPoints.length/15)) === 0).slice(0,20).map(p => `${p.latitude}%2C${p.longitude}`).join("%3B")}`
+  const routeStops = dayPoints.length > 1
+    ? dayPoints.filter((_,i) => i === 0 || i === dayPoints.length-1 || i % Math.max(1,Math.floor(dayPoints.length/9)) === 0).slice(0,10)
+    : [];
+  const routeUrl = routeStops.length > 1
+    ? `https://www.google.com/maps/dir/?api=1&origin=${routeStops[0].latitude},${routeStops[0].longitude}&destination=${routeStops[routeStops.length-1].latitude},${routeStops[routeStops.length-1].longitude}&waypoints=${routeStops.slice(1,-1).map(p => `${p.latitude},${p.longitude}`).join("|")}&travelmode=driving`
     : "";
   return <>
-    <PageHeading title="Mapa e histórico de localização" description="Consulte os registros sincronizados por aparelho e por dia." action={<Button variant="outline" onClick={() => void load()} disabled={busy}>Atualizar</Button>}/>
+    <PageHeading title="Mapa e histórico de localização" description="Consulte os registros sincronizados por aparelho e por dia. O mapa não atualiza sozinho para não interromper sua consulta." action={<Button variant="outline" onClick={() => void load()} disabled={busy}>{busy ? "Atualizando…" : "Atualizar histórico"}</Button>}/>
     {error && <div className="notice"><Info size={19}/><p>{error}</p></div>}
     <section className="plain-section">
       <SectionHeading title="Histórico diário" subtitle="Os pontos registrados offline aparecem aqui depois que o celular sincronizar."/>
@@ -195,7 +195,7 @@ export function MapScreen() {
         </>}
     </section>
     <section className="plain-section">
-      <SectionHeading title="Última posição de cada aparelho" subtitle="O painel consulta novos registros a cada 30 segundos enquanto estiver aberto."/>
+      <SectionHeading title="Última posição de cada aparelho" subtitle="Mostra os dados carregados nesta consulta. Use Atualizar histórico quando quiser buscar novos pontos."/>
       {latestByDevice.length === 0 ? <EmptyState title="Nenhum aparelho vinculado" description="Vincule um aparelho para iniciar o compartilhamento de localização com consentimento."/> :
         <div className="device-grid">{latestByDevice.map(({device,point}) => <article className="device-card" key={device.id}>
           <div className="device-card-top"><span className="device-icon"><MapPin size={24}/></span><Status kind={point ? "safe" : "demo"}>{point ? "Posição recebida" : "Aguardando GPS"}</Status></div>
