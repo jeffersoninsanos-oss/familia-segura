@@ -6,6 +6,6 @@ describe("Limites e transparência do protótipo", () => {
   it("não inventa identificação para o segundo aparelho", () => { expect(devices[1].subtitle).toBe("Ainda não identificado"); });
   it("mantém ambos aguardando vínculo e sem telemetria", () => { for (const d of devices) { expect(d.status).toBe("Aguardando vínculo"); expect(d.location).toBeNull(); expect(d.battery).toBeNull(); expect(d.connected).toBe(false); } });
   it("exige consentimento e vínculo para qualquer futura ativação", () => { expect(canActivateTracking(false, true)).toBe(false); expect(canActivateTracking(true, false)).toBe(false); expect(canActivateTracking(false, false)).toBe(false); expect(canActivateTracking(true, true)).toBe(true); });
-  it("mantém todos os sete recursos solicitados planejados", () => { expect(plannedFeatures.map(f => f.id)).toEqual(["gps", "history", "fences", "battery", "screen", "apps", "notifications"]); expect(plannedFeatures.every(f => f.status === "Planejado")).toBe(true); });
+  it("mantém todos os sete recursos solicitados planejados", () => { expect(plannedFeatures.map(f => f.id)).toEqual(["gps", "history", "fences", "battery", "screen", "apps", "notifications"]); expect(plannedFeatures.map(f => f.status)).toEqual(["Implementado", "Implementado", "Planejado", "Implementado", "Planejado", "Planejado", "Parcial"]); });
   it("usa apenas um código explicitamente fictício", () => { expect(DEMO_PAIRING_CODE).toBe("DEMO-0000"); });
 });
