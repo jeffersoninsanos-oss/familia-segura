@@ -213,6 +213,9 @@ class DeviceSessionService : LifecycleService() {
     private fun startRemoteMedia() {
         val sessionId = mediaSessionId ?: return
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        // Resume from the last consumed signal after Android recreates this service.
+        // Replaying the old offer/ICE history can leave the peer in a stale negotiation.
+        lastSignalId = prefs.getLong("last_signal_id_$sessionId", 0L)
         if (prefs.getString("device_uuid", null).isNullOrBlank() ||
             SecureStore.get(this, "device_secret").isNullOrBlank() ||
             !hasPermission(Manifest.permission.CAMERA) || !hasPermission(Manifest.permission.RECORD_AUDIO)) {
@@ -246,6 +249,7 @@ class DeviceSessionService : LifecycleService() {
                 for (i in 0 until rows.length()) {
                     val row = rows.optJSONObject(i) ?: continue
                     lastSignalId = maxOf(lastSignalId, row.optLong("signal_id"))
+                    prefs.edit().putLong("last_signal_id_$sessionId", lastSignalId).apply()
                     if (row.optString("sender") != "owner") continue
                     val payload = row.optJSONObject("payload") ?: continue
                     when (row.optString("signal_type")) {
@@ -321,7 +325,10 @@ class DeviceSessionService : LifecycleService() {
         releaseSessionWakeLock()
         val sessionId = mediaSessionId
         mediaSessionId = null
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove("approved_media_session_id").apply()
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .remove("approved_media_session_id")
+            .remove("last_signal_id_$sessionId")
+            .apply()
         if (sessionId != null) {
             Thread {
                 try {
