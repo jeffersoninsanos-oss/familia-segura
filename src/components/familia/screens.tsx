@@ -140,7 +140,7 @@ export function MapScreen() {
   const dayPoints = visibleLocations.filter(p => dayKey(p.recorded_at) === selectedDay).sort((a,b) => new Date(a.recorded_at).getTime() - new Date(b.recorded_at).getTime());
   const latestByDevice = devicesNow.filter(d => !d.revoked_at).map(d => ({ device: d, point: locations.find(p => p.device_link_id === d.id) ?? null }));
   const latest = dayPoints[dayPoints.length - 1] ?? null;
-  const handleLivePoints = (fresh: import("@/lib/family-link-api").DeviceLocation[]) => setLocations(fresh);
+  const handleLivePoints = (fresh: import("@/lib/family-link-api").DeviceLocation[]) => setLocations(current => { const merged = new Map(current.map(point => [point.id, point])); fresh.forEach(point => merged.set(point.id, point)); return Array.from(merged.values()).sort((a,b) => new Date(b.recorded_at).getTime() - new Date(a.recorded_at).getTime()); });
   const routeStops = dayPoints.length > 1 ? dayPoints.filter((_,i) => i === 0 || i === dayPoints.length-1 || i % Math.max(1,Math.floor(dayPoints.length/9)) === 0).slice(0,10) : [];
   const routeUrl = routeStops.length > 1 ? `https://www.google.com/maps/dir/?api=1&origin=${routeStops[0].latitude},${routeStops[0].longitude}&destination=${routeStops[routeStops.length-1].latitude},${routeStops[routeStops.length-1].longitude}&waypoints=${routeStops.slice(1,-1).map(p => `${p.latitude},${p.longitude}`).join("|")}&travelmode=driving` : "";
   return <>
