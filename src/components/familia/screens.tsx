@@ -22,33 +22,95 @@ export function DevicesScreen() {
   const [mediaSessions, setMediaSessions] = useState<Record<string, DeviceMediaSession[]>>({});
   const [mediaBusy, setMediaBusy] = useState("");
   async function load(showLoading = true) {
-    if (showLoading) setBusy(true); setError("");
-    try { const linked = await listFamilyDevices(); setItems(linked); const results = await Promise.all(linked.filter(d => !d.revoked_at).map(async d => ({ id: d.id, sessions: await listDeviceMediaSessions(d.id).catch(() => []) }))); setMediaSessions(Object.fromEntries(results.map(x => [x.id, x.sessions]))); }
-    catch (e) { setError(e instanceof Error ? e.message : "Não foi possível carregar os aparelhos."); }
-    finally { if (showLoading) setBusy(false); }
+    if (showLoading) setBusy(true);
+    setError("");
+    try {
+      const linked = await listFamilyDevices();
+      setItems(linked);
+      const results = await Promise.all(linked.filter(d => !d.revoked_at).map(async d => ({ id: d.id, sessions: await listDeviceMediaSessions(d.id).catch(() => []) })));
+      setMediaSessions(Object.fromEntries(results.map(x => [x.id, x.sessions])));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Não foi possível carregar os aparelhos.");
+    } finally {
+      if (showLoading) setBusy(false);
+    }
   }
-  useEffect(() => { void load(); const timer = window.setInterval(() => void load(false), 5000); return () => window.clearInterval(timer); }, []);
-  async function requestMedia(id: string) { setMediaBusy(id); try { await requestDeviceMediaSession(id); toast.success("Solicitação enviada. Confirme no Samsung para autorizar ou recusar o uso da câmera e do microfone."); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível enviar a solicitação."); } finally { setMediaBusy(""); } }
-  async function stopMedia(sessionId: string, deviceId: string, status: DeviceMediaSession["status"]) { setMediaBusy(deviceId); try { if (status === "approved" || status === "active") { await writeDeviceMediaSignal(sessionId, "hangup", { reason: "owner-ended" }); } await endDeviceMediaSession(sessionId); toast.success(status === "pending" ? "Solicitação cancelada." : "Solicitação de encerramento enviada ao Samsung."); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível encerrar a sessão."); } finally { setMediaBusy(""); } }
+  useEffect(() => { void load(); const timer = window.setInterval(() => void load(false), 15000); return () => window.clearInterval(timer); }, []);
+  async function requestMedia(id: string) {
+    setMediaBusy(id);
+    try { await requestDeviceMediaSession(id); toast.success("Solicitação enviada. Confirme no Samsung para autorizar ou recusar o uso da câmera e do microfone."); await load(); }
+    catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível enviar a solicitação."); }
+    finally { setMediaBusy(""); }
+  }
+  async function stopMedia(sessionId: string, deviceId: string, status: DeviceMediaSession["status"]) {
+    setMediaBusy(deviceId);
+    try {
+      if (status === "approved" || status === "active") await writeDeviceMediaSignal(sessionId, "hangup", { reason: "owner-ended" });
+      await endDeviceMediaSession(sessionId);
+      toast.success(status === "pending" ? "Solicitação cancelada." : "Solicitação de encerramento enviada ao Samsung.");
+      await load();
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível encerrar a sessão."); }
+    finally { setMediaBusy(""); }
+  }
   async function revoke(id: string) {
-    if (!window.confirm("Revogar o vínculo deste aparelho? Ele deixará de enviar sinais de conexão.")) return;
+    if (!window.confirm("Revogar o vínculo deste aparelho? O aparelho perderá a autorização de sincronizar novos dados e iniciar sessões.")) return;
     setRevoking(id);
-    try { await revokeFamilyDevice(id); toast.success("Vínculo revogado."); await load(); }
+    try { await revokeFamilyDevice(id); toast.success("Vínculo revogado. O registro foi preservado no histórico."); await load(); }
     catch (e) { toast.error(e instanceof Error ? e.message : "Não foi possível revogar."); }
     finally { setRevoking(""); }
   }
-  return <><PageHeading title="Dispositivos da família" description="Até dois aparelhos vinculados com autorização." action={<Button variant="outline" onClick={() => void load()} disabled={busy}>Atualizar</Button>}/>
+  const activeItems = items.filter(d => !d.revoked_at);
+  const revokedItems = items.filter(d => Boolean(d.revoked_at));
+  const onlineWindowMs = 45 * 60 * 1000;
+  function deviceState(d: FamilyDevice) {
+    if (d.revoked_at) return { label: "Revogado", kind: "demo" as const };
+    if (d.status?.connection_type === "none" && d.last_seen_at && Date.now() - new Date(d.last_seen_at).getTime() <= onlineWindowMs) return { label: "Sem internet", kind: "demo" as const };
+    if (d.last_seen_at && Date.now() - new Date(d.last_seen_at).getTime() <= onlineWindowMs) return { label: "Conectado recentemente", kind: "safe" as const };
+    if (d.last_seen_at) return { label: "Sem sinal recente", kind: "demo" as const };
+    return { label: "Aguardando primeiro sinal", kind: "demo" as const };
+  }
+  function renderDevice(d: FamilyDevice, archived = false) {
+    const status = d.status;
+    const connection = status?.connection_type === "wifi" ? "Wi-Fi" : status?.connection_type === "mobile" ? "Dados móveis" : status?.connection_type === "ethernet" ? "Ethernet" : status?.connection_type === "none" ? "Sem conexão" : "Não informado";
+    const state = deviceState(d);
+    return <article key={d.id} className="device-card">
+      <div className="device-card-top"><span className="device-icon"><Smartphone size={26}/></span><Status kind={state.kind}>{state.label}</Status></div>
+      <h3>{d.device_label || "Android"}</h3>
+      <p>{(d.platform || "android").toUpperCase()} · Vinculado em {new Date(d.linked_at).toLocaleString("pt-BR")}</p>
+      <p>Último sinal: {d.last_seen_at ? new Date(d.last_seen_at).toLocaleString("pt-BR") : "Ainda não recebido"}</p>
+      {archived && <p>Revogado em: {d.revoked_at ? new Date(d.revoked_at).toLocaleString("pt-BR") : "Data não informada"}</p>}
+      <div className="detail-stats">
+        <div><span>Bateria</span><strong>{status?.battery_percent != null ? `${status.battery_percent}%` : "—"}</strong><small>{status ? (status.is_charging ? "Carregando" : "Não carregando") : "Aguardando status"}</small></div>
+        <div><span>Conexão</span><strong>{connection}</strong><small>{status ? `Atualizado ${new Date(status.updated_at).toLocaleString("pt-BR")}` : "Sem leitura recente"}</small></div>
+      </div>
+      {!archived && <div className="mt-4 flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => void requestMedia(d.id)} disabled={mediaBusy === d.id || (mediaSessions[d.id] || []).some(s => ["pending","approved","active"].includes(s.status))}>{mediaBusy === d.id ? "Enviando…" : "Solicitar autorização de câmera + microfone"}</Button>
+        <Button variant="destructive" size="sm" onClick={() => void revoke(d.id)} disabled={revoking === d.id}>{revoking === d.id ? "Revogando…" : "Revogar vínculo"}</Button>
+      </div>}
+      {!archived && (mediaSessions[d.id] || []).slice(0,1).map(s => <div key={s.session_id} className="mt-3 rounded-lg border p-3 text-sm">
+        <strong>Sessão de câmera + microfone</strong>
+        <p className="mt-1">Estado: {({pending:"Aguardando confirmação no Samsung",approved:"Aceita no Samsung — aguardando conexão",active:"Conexão de mídia iniciada",rejected:"Recusada no Samsung",ended:"Encerrada",expired:"Solicitação expirada"} as Record<string,string>)[s.status] || s.status}</p>
+        {["pending","approved","active"].includes(s.status) && <Button className="mt-2" size="sm" variant="outline" onClick={() => void stopMedia(s.session_id,d.id,s.status)} disabled={mediaBusy === d.id}>Encerrar solicitação</Button>}
+      </div>)}
+      {!archived && (mediaSessions[d.id] || []).filter(s => ["approved","active"].includes(s.status)).slice(0,1).map(s => <RemoteMediaViewer key={s.session_id} sessionId={s.session_id}/>)}
+    </article>;
+  }
+  return <>
+    <PageHeading title="Dispositivos da família" description="Estado real dos aparelhos vinculados, com histórico separado para vínculos revogados." action={<Button variant="outline" onClick={() => void load()} disabled={busy}>Atualizar</Button>}/>
     {error && <div className="notice"><Info size={19}/><p>{error}</p></div>}
-    {busy ? <div className="notice"><Info size={19}/><p>Carregando aparelhos vinculados…</p></div> : items.length === 0 ? <EmptyState title="Nenhum aparelho vinculado" description="Gere um convite temporário para conectar o Android ao espaço da família." action={<Button asChild><Link to="/vinculo" search={{ device: "galaxy-j6" }}>Vincular aparelho <ArrowRight/></Link></Button>}/> :
-      <div className="device-grid">{items.map((d) => {
-        const status = d.status;
-        const connection = status?.connection_type === "wifi" ? "Wi-Fi" : status?.connection_type === "mobile" ? "Dados móveis" : status?.connection_type === "ethernet" ? "Ethernet" : status?.connection_type === "none" ? "Sem conexão" : "Aguardando dados";
-        return <article key={d.id} className="device-card"><div className="device-card-top"><span className="device-icon"><Smartphone size={26}/></span><Status kind={d.revoked_at ? "demo" : "safe"}>{d.revoked_at ? "Revogado" : "Vinculado"}</Status></div><h3>{d.device_label || "Android"}</h3><p>{(d.platform || "android").toUpperCase()} · Vinculado em {new Date(d.linked_at).toLocaleString("pt-BR")}</p><p>Último sinal: {d.last_seen_at ? new Date(d.last_seen_at).toLocaleString("pt-BR") : "Ainda não recebido"}</p><div className="detail-stats">
-          <div><span>Bateria</span><strong>{status?.battery_percent != null ? `${status.battery_percent}%` : "—"}</strong><small>{status ? (status.is_charging ? "Carregando" : "Não carregando") : "Aguardando status"}</small></div>
-          <div><span>Conexão</span><strong>{connection}</strong><small>{status ? `Atualizado ${new Date(status.updated_at).toLocaleString("pt-BR")}` : "Sem leitura recente"}</small></div>
-        </div>{!d.revoked_at && <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" onClick={() => void requestMedia(d.id)} disabled={mediaBusy === d.id || (mediaSessions[d.id] || []).some(s => ["pending","approved","active"].includes(s.status))}>{mediaBusy === d.id ? "Enviando…" : "Solicitar autorização de câmera + microfone"}</Button><Button variant="destructive" size="sm" onClick={() => void revoke(d.id)} disabled={revoking === d.id}>{revoking === d.id ? "Revogando…" : "Revogar vínculo"}</Button></div>}{(mediaSessions[d.id] || []).slice(0,1).map(s => <div key={s.session_id} className="mt-3 rounded-lg border p-3 text-sm"><strong>Sessão de câmera + microfone</strong><p className="mt-1">Estado: {({pending:"Aguardando confirmação no Samsung",approved:"Aceita no Samsung — aguardando conexão",active:"Conexão de mídia iniciada",rejected:"Recusada no Samsung",ended:"Encerrada",expired:"Solicitação expirada"} as Record<string,string>)[s.status] || s.status}</p>{["pending","approved","active"].includes(s.status) && <Button className="mt-2" size="sm" variant="outline" onClick={() => void stopMedia(s.session_id,d.id,s.status)} disabled={mediaBusy === d.id}>Encerrar solicitação</Button>}</div>)}{(mediaSessions[d.id] || []).filter(s => ["approved","active"].includes(s.status)).slice(0,1).map(s => <RemoteMediaViewer key={s.session_id} sessionId={s.session_id}/>)}</article>;
-      })}</div>}
-    <section className="plain-section"><SectionHeading title="Status do aparelho" subtitle="Bateria e conexão são atualizadas periodicamente pelo Android quando há internet. O intervalo do sistema pode variar."/><p className="helper">Após o aceite no Samsung, o painel inicia a negociação WebRTC e exibe o áudio/vídeo quando a conexão é estabelecida. A primeira conexão ainda precisa ser validada no aparelho físico e em redes diferentes.</p></section></>;
+    {busy ? <div className="notice"><Info size={19}/><p>Carregando aparelhos vinculados…</p></div> : <>
+      <div className="summary-grid">
+        <div className="summary-item"><span className="summary-icon"><Smartphone/></span><div><p>Vínculos ativos</p><strong>{activeItems.length} <span>/ 2</span></strong><small>Dispositivos autorizados</small></div></div>
+        <div className="summary-item"><span className="summary-icon summary-blue"><ShieldCheck/></span><div><p>Com sinal recente</p><strong>{activeItems.filter(d => d.last_seen_at && Date.now() - new Date(d.last_seen_at).getTime() <= onlineWindowMs).length}</strong><small>Últimos 45 minutos</small></div></div>
+        <div className="summary-item"><span className="summary-icon summary-coral"><Info/></span><div><p>Vínculos revogados</p><strong>{revokedItems.length}</strong><small>Preservados no histórico</small></div></div>
+      </div>
+      <section className="plain-section"><SectionHeading title="Aparelhos ativos" subtitle="Aparelhos revogados não aparecem nesta lista e não podem iniciar novas sessões."/>
+        {activeItems.length ? <div className="device-grid">{activeItems.map(d => renderDevice(d))}</div> : <EmptyState title="Nenhum aparelho ativo" description="Gere um convite temporário para conectar o Android ao espaço da família." action={<Button asChild><Link to="/vinculo" search={{ device: "galaxy-j6" }}>Vincular aparelho <ArrowRight/></Link></Button>}/>}
+      </section>
+      {revokedItems.length > 0 && <section className="plain-section"><SectionHeading title="Histórico de vínculos revogados" subtitle="Registro preservado para consulta. Esses aparelhos não estão autorizados a sincronizar novos dados."/><div className="device-grid">{revokedItems.map(d => renderDevice(d, true))}</div></section>}
+    </>}
+    <section className="plain-section"><SectionHeading title="Privacidade e sessões" subtitle="Câmera e microfone só podem ser iniciados após confirmação explícita no próprio Samsung."/><p className="helper">A revogação bloqueia novas ações no painel. A aplicação das regras no servidor e no Android deve ser confirmada junto às políticas RPC e ao teste físico; este painel não tenta ativar sensores sem autorização local.</p></section>
+  </>;
 }
 export function FeatureList() { return <div className="feature-grid">{plannedFeatures.map(f => { const Icon = featureIcons[f.icon]; return <article key={f.id} className="feature-row"><span className="feature-icon"><Icon size={21}/></span><div><div className="feature-title"><h3>{f.title}</h3><Status>{f.status}</Status></div><p>{f.description}</p></div></article>; })}</div>; }
 export function MapScreen() {
