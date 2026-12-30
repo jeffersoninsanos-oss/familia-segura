@@ -103,8 +103,15 @@ class LocationTrackingService : Service(), LocationListener {
             .put("recorded_at", java.time.Instant.ofEpochMilli(location.time).toString())
             .put("provider", location.provider ?: "unknown")
         synchronized(queuePrefs) {
+            // Histórico permanente separado da fila: sincronizar nunca apaga o registro local.
+            val historyPrefs = getSharedPreferences("location_history", Context.MODE_PRIVATE)
+            val history = try { JSONArray(historyPrefs.getString("points", "[]")) } catch (_: Exception) { JSONArray() }
+            history.put(JSONObject(point.toString()))
+            while (history.length() > 20000) history.remove(0)
+            historyPrefs.edit().putString("points", history.toString()).apply()
+
             val queue = try { JSONArray(queuePrefs.getString("points", "[]")) } catch (_: Exception) { JSONArray() }
-            queue.put(point)
+            queue.put(JSONObject(point.toString()))
             while (queue.length() > 10000) queue.remove(0)
             queuePrefs.edit().putString("points", queue.toString()).apply()
         }
