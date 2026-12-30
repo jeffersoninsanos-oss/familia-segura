@@ -5,6 +5,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.webrtc.*
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * WebRTC publisher. It is created only after the person accepts the request
@@ -19,6 +22,10 @@ class DeviceWebRtcSession(
     private val app = context.applicationContext
     private val egl = EglBase.create()
     private val closed = AtomicBoolean(false)
+    private val recovering = AtomicBoolean(false)
+    private val recoveryAttempts = AtomicInteger(0)
+    private val recoveryExecutor = Executors.newSingleThreadScheduledExecutor()
+    private val captureLock = Any()
     private var remoteDescriptionSet = false
     private val pendingIce = mutableListOf<IceCandidate>()
     private val factory: PeerConnectionFactory
@@ -91,8 +98,27 @@ class DeviceWebRtcSession(
             ?: enumerator.deviceNames.firstOrNull()
             ?: throw IllegalStateException("Nenhuma câmera disponível.")
         frontCameraActive = enumerator.isFrontFacing(cameraName)
-        capturer = enumerator.createCapturer(cameraName, null)
-            ?: throw IllegalStateException("Não foi possível abrir a câmera.")
+        capturer = enumerator.createCapturer(cameraName, object : CameraVideoCapturer.CameraEventsHandler {
+            override fun onCameraError(errorDescription: String) {
+                onState("Câmera interrompida: $errorDescription. Tentando recuperar automaticamente…")
+                scheduleCameraRecovery()
+            }
+            override fun onCameraDisconnected() {
+                onState("Câmera desconectada pelo Android. Tentando recuperar automaticamente…")
+                scheduleCameraRecovery()
+            }
+            override fun onCameraFreezed(errorDescription: String) {
+                onState("Imagem congelada: $errorDescription. Recuperando câmera…")
+                scheduleCameraRecovery()
+            }
+            override fun onCameraOpening(cameraName: String) {}
+            override fun onFirstFrameAvailable() {
+                recoveryAttempts.set(0)
+                recovering.set(false)
+                onState("Vídeo ativo — câmera recuperada.")
+            }
+            override fun onCameraClosed() {}
+        }) ?: throw IllegalStateException("Não foi possível abrir a câmera.")
         textureHelper = SurfaceTextureHelper.create("FS-Camera", egl.eglBaseContext)
         videoSource = factory.createVideoSource(false)
         capturer.initialize(textureHelper, app, videoSource.capturerObserver)
@@ -134,6 +160,39 @@ class DeviceWebRtcSession(
         }, offer)
     }
 
+    private fun scheduleCameraRecovery() {
+        if (closed.get() || !recovering.compareAndSet(false, true)) return
+        val attempt = recoveryAttempts.incrementAndGet()
+        if (attempt > 6) {
+            recovering.set(false)
+            onState("Câmera indisponível. Desbloqueie e abra o Família Segura para tentar novamente.")
+            return
+        }
+        val delaySeconds = minOf(15L, 1L shl (attempt - 1))
+        recoveryExecutor.schedule({
+            if (closed.get()) { recovering.set(false); return@schedule }
+            try {
+                onState("Recuperando vídeo automaticamente (tentativa " + attempt + "/6)…")
+                synchronized(captureLock) {
+                    if (closed.get()) return@synchronized
+                    try { capturer.stopCapture() } catch (_: Exception) {}
+                    if (!closed.get()) capturer.startCapture(640, 480, 20)
+                }
+            } catch (e: Exception) {
+                onState("Ainda não foi possível recuperar a câmera: " + (e.message ?: "aguardando o Android"))
+                recovering.set(false)
+                scheduleCameraRecovery()
+            }
+        }, delaySeconds, TimeUnit.SECONDS)
+    }
+
+    /** Reattempts capture inside the already-approved session; it never requests permissions. */
+    fun recoverCamera() {
+        if (closed.get()) return
+        onState("Retomada do aplicativo detectada. Verificando a câmera…")
+        scheduleCameraRecovery()
+    }
+
     fun switchCamera() {
         if (closed.get()) return
         capturer.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
@@ -167,8 +226,11 @@ class DeviceWebRtcSession(
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
-        try { capturer.stopCapture() } catch (_: Exception) {}
-        try { capturer.dispose() } catch (_: Exception) {}
+        recoveryExecutor.shutdownNow()
+        synchronized(captureLock) {
+            try { capturer.stopCapture() } catch (_: Exception) {}
+            try { capturer.dispose() } catch (_: Exception) {}
+        }
         try { videoTrack.dispose(); audioTrack.dispose() } catch (_: Exception) {}
         try { videoSource.dispose(); audioSource.dispose() } catch (_: Exception) {}
         try { textureHelper.dispose(); peer.close(); peer.dispose(); factory.dispose(); egl.release() } catch (_: Exception) {}
