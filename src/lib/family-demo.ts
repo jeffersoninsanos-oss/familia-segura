@@ -12,6 +12,8 @@ export const plannedFeatures = [
   { id: "screen", title: "Tempo de tela", description: "Relatórios para uma rotina digital equilibrada.", icon: "screen", permission: "Acesso ao uso, autorizado manualmente nas configurações do Android.", status: "Planejado" },
   { id: "apps", title: "Aplicativos e limites", description: "Lista e limites quando permitidos pelo Android.", icon: "apps", permission: "Sujeito às APIs, à versão e às políticas do Android. Não usa acesso a mensagens.", status: "Planejado" },
   { id: "notifications", title: "Notificações", description: "Avisos transparentes sobre eventos autorizados.", icon: "bell", permission: "Permissão de notificações quando exigida pela versão do Android.", status: "Parcial" },
+  { id: "offline-map", title: "Mapa offline de Cotia", description: "Mapa e vias incluídos no APK para consulta sem internet.", icon: "map", permission: "Usa o pacote de mapa instalado no aplicativo; GPS requer localização habilitada.", status: "Implementado" },
+  { id: "media", title: "Câmera e microfone", description: "Solicitação remota com aceite explícito e controles de sessão.", icon: "camera", permission: "O usuário precisa aceitar no próprio Samsung; indicadores visíveis e encerramento disponível.", status: "Em validação física" },
 ] as const;
 export const demoAlerts = [
   { id: "area", title: "Entrada em uma área de segurança", description: "Exemplo de aviso ao chegar em um local combinado.", icon: "location" },

@@ -1,0 +1,35 @@
+name: Validate Família Segura panel
+
+on:
+  pull_request:
+    branches: [main, feature/supabase-device-link]
+    paths:
+      - "src/**"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/panel-check.yml"
+  push:
+    branches: [feature/supabase-device-link, fix/painel-apk-sincronizados]
+    paths:
+      - "src/**"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/panel-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Build panel
+        run: bun run build
+      - name: Run tests
+        run: bun run test
