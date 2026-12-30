@@ -72,9 +72,32 @@ class DeviceSessionService : LifecycleService() {
             ACTION_STOP_MIC -> stopMicrophone()
             ACTION_STOP_ALL -> { stopCamera(); stopMicrophone(); stopSelf(); return START_NOT_STICKY }
             ACTION_RECOVER_CAMERA -> {
-                if (mediaSessionId != null && cameraEnabled && hasPermission(Manifest.permission.CAMERA)) {
+                val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                // If Android reclaimed the service while the screen was locked, restore
+                // only the previously approved session. Never create a new consent or
+                // enable sensors unless the saved session and Android permissions remain.
+                if (mediaSessionId == null) {
+                    val savedSessionId = prefs.getString("approved_media_session_id", null)
+                    val savedCamera = prefs.getBoolean(EXTRA_CAMERA, false)
+                    val savedMic = prefs.getBoolean(EXTRA_MIC, false)
+                    if (!savedSessionId.isNullOrBlank() && savedCamera && savedMic &&
+                        hasPermission(Manifest.permission.CAMERA) &&
+                        hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                        mediaSessionId = savedSessionId
+                        cameraEnabled = true
+                        micEnabled = true
+                        startAsForeground()
+                        startRemoteMedia()
+                        saveState()
+                        prefs.edit().putString(
+                            "media_status",
+                            "Sessão previamente autorizada restaurada; aguardando renegociação segura da conexão."
+                        ).apply()
+                        updateNotification()
+                    }
+                } else if (cameraEnabled && hasPermission(Manifest.permission.CAMERA)) {
                     webRtc?.recoverCamera()
-                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    prefs.edit()
                         .putString("media_status", "Aplicativo retomado; recuperando vídeo na sessão já autorizada.").apply()
                     updateNotification()
                 }
